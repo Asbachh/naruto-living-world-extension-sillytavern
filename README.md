@@ -9,13 +9,14 @@ This is a project of its own. It began as a copy of the [Lumiverse extension](ht
 ## Install
 
 1. In SillyTavern, open **Extensions** (the three cubes) and click **Install extension**.
-2. Paste this address and confirm:
+2. Paste this address and click **Install just for me** (or **Install**):
 
    ```
    https://github.com/Asbachh/naruto-living-world-extension-sillytavern
    ```
 
-3. Open a chat with the Naruto card.
+3. SillyTavern warns that this isn't one of its own extensions. Click **Yes, install it**. The download takes a few seconds.
+4. Open a chat with the Naruto card.
 
 To update, open **Extensions**, **Manage extensions**, and click the update button next to *Naruto Living World*.
 
