@@ -9,6 +9,8 @@ import { before, check, fix, undo, type Change } from "./setup";
 import { closeBox, showBox } from "./setup-box";
 import { createStore } from "./storage";
 
+export { loadPortraits } from "./portraits";
+
 /** The whole game. index.js loads this file only once a Naruto chat is open. */
 export interface Game {
   open(): void;

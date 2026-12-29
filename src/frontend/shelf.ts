@@ -2,8 +2,8 @@ import { FOLDER, nameOf } from "../shared/portraits";
 import { PORTRAITS } from "./portraits";
 
 /**
- * All portraits by name: those built in, and over them the player's own from the naruto-portraits folder among the
- * SillyTavern images. A built-in one is the picture itself; one from the folder is its path until something wants to show it.
+ * All portraits by name: those that come with the extension, and over them the player's own from the naruto-portraits folder
+ * among the SillyTavern images. One that comes with it is its address; one of the player's is its path until something wants to show it.
  */
 interface Host { url?: (path: string) => string; ask: (path: string) => void }
 let host: Host = { ask() {} };
@@ -54,6 +54,6 @@ export function receive(picture: string, data: string | null): void {
   arrange();
 }
 export const shelfNote = () => {
-  const n = files.length, bad = [...lost].map((p) => p.slice(FOLDER.length + 1));
-  return `${n ? `${n} picture${n === 1 ? "" : "s"}` : "No pictures"} in the naruto-portraits folder.${bad.length ? ` Couldn't show ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? ` and ${bad.length - 5} more` : ""}.` : ""}`;
+  const n = files.length, bundled = Object.keys(PORTRAITS).length, bad = [...lost].map((p) => p.slice(FOLDER.length + 1));
+  return `${bundled ? `${bundled} portraits come with it. ` : ""}${n ? `${n} picture${n === 1 ? "" : "s"}` : "No pictures"} of your own in the naruto-portraits folder.${bad.length ? ` Couldn't show ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? ` and ${bad.length - 5} more` : ""}.` : ""}`;
 };

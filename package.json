@@ -1,12 +1,13 @@
 {
   "name": "naruto-living-world-extension-sillytavern",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "bun scripts/build.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
+    "portraits": "python scripts/portraits.py",
     "catalog": "python -I scripts/build-catalog.py",
     "events": "python -I scripts/build-events.py",
     "roads": "python -I scripts/build-roads.py",

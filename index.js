@@ -20,7 +20,7 @@ async function look(switched) {
     const wanted = kept().on !== false && isNaruto();
     if (!wanted && !isOpen) return;
     try {
-        game ??= import(new URL('./dist/game.js', import.meta.url).href).then(m => m.create(st, lore.getWorldInfoSettings, kept, lore.charUpdatePrimaryWorld));
+        game ??= import(new URL('./dist/game.js', import.meta.url).href).then(async m => (await m.loadPortraits(), m.create(st, lore.getWorldInfoSettings, kept, lore.charUpdatePrimaryWorld)));
         const g = await game;
         // Asked again: the player may have moved on while it loaded.
         const now = kept().on !== false && isNaruto();
@@ -49,7 +49,7 @@ function addPanel() {
                 <div class="menu_button menu_button_icon interactable" data-do="check" tabindex="0" role="button">Check settings</div>
                 <div class="menu_button menu_button_icon interactable" data-do="restore" tabindex="0" role="button">Put old values back</div>
             </div>
-            <small>Everything else is in the window itself, on its Saves tab. Your own portraits go into a folder named naruto-portraits among your SillyTavern images.</small>
+            <small>Everything else is in the window itself, on its Saves tab. Portraits come with it. Your own go into a folder named naruto-portraits among your SillyTavern images.</small>
         </div></div>`);
     panel.find('input').prop('checked', kept().on !== false).on('input', function () {
         kept().on = $(this).prop('checked');

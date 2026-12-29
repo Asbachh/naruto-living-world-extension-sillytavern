@@ -2,7 +2,7 @@
 
 The game window for the *Naruto RPG: The Living World* card, made for SillyTavern. It reads the `### WORLD STATE ###` header the bot prints and shows it as health bars, wounds, jutsu, people, maps, missions and saves. It also trims the lore the AI gets and slips it a hidden reminder before each reply. In chats that don't use the card it does nothing.
 
-Version 0.1.0. Tested with SillyTavern 1.20.1 and bot V0.6.1 (SillyTavern edition). It reads any version of the card from V0.5.2 on, but only V0.6.1 was tried here.
+Version 0.2.0. Tested with SillyTavern 1.20.1 and bot V0.6.1 (SillyTavern edition). It reads any version of the card from V0.5.2 on, but only V0.6.1 was tried here.
 
 This is a project of its own. It began as a copy of the [Lumiverse extension](https://github.com/Asbachh/naruto-living-world-extension) 0.37.1, and the two now live apart: a fix to something both have must be made in both.
 
@@ -66,15 +66,17 @@ The card picks its lore by trigger words. Just before each reply, Smart pages go
 
 It changes one reply at a time and never the lorebook. Trigger words are read exactly as SillyTavern reads them.
 
-## Your own portraits
+## Portraits
 
-People appear as ninja in shadow until you add pictures. Make a folder called `naruto-portraits` in `data/default-user/user/images/`, put the pictures in and reload the page.
+961 portraits come with it: the main cast at their different ages and in their forms, minor characters, and background faces for people the story hasn't named. Whoever has none appears as a ninja in shadow.
+
+To use your own, make a folder called `naruto-portraits` in `data/default-user/user/images/`, put the pictures in and reload the page. A picture with the same name as one that comes with it takes its place, and updates of the extension leave your folder alone.
 
 - Name each picture after the person: `Kakashi Hatake.png`. PNG, JPG, WebP and AVIF work.
 - For an age, a form or both, add brackets: `Naruto Uzumaki (Part I).png`, `Sasuke Uchiha (Sharingan).png`, `Naruto Uzumaki (Part I, Nine-Tails Cloak).png`. The ages are Part I, Shippuden, Young and Adult.
 - Background faces for people the story hasn't named go in a second folder, `naruto-portraits-stand-ins`, with words that fit and a number: `old man worker 12.png`, `woman ninja leaf 3.png`.
 
-**Settings** on the **Saves** tab says how many pictures it found.
+**Settings** on the **Saves** tab says how many portraits it has, and how many of your own it found.
 
 ## What it keeps, and where
 
@@ -99,6 +101,7 @@ Under **Extensions**, **Naruto Living World**, untick **On in Naruto chats**: th
 | Path | What it is |
 |---|---|
 | `index.js`, `manifest.json` | What SillyTavern loads. Small on purpose; the game is loaded once a Naruto chat is open |
+| `portraits/` | The portraits, and `list.json` with their names, which the build writes |
 | `src/st/` | Everything that knows SillyTavern: chat, storage, lore, prompt, window, settings |
 | `src/backend.ts`, `src/frontend.ts`, `src/frontend/`, `src/shared/`, `src/data/` | The features. They only know the calls in `src/st/host.ts` |
 
@@ -107,8 +110,12 @@ Two tests need the real card. In a shell with `NARUTO_CARD` set to the card's pa
 - `bun test test/pages.test.ts` holds Smart pages against every page of the card.
 - `PART=0/6 bun test test/scan.test.ts` (to `5/6`, side by side) compares the reading of trigger words with the kit's simulator in 1,124 scenes.
 
+To add or change portraits, put WebP pictures into `portraits/`, or fill the whole folder from one with your originals: `bun run portraits "<folder>"` crops and shrinks them to the window's size (it needs Python with Pillow). Then build, or SillyTavern won't know about them, and commit `portraits/` with `list.json`.
+
 After a new version of the lorebooks, run the scripts `catalog`, `events`, `roads` and `scenes` from `package.json` with the paths of the new books, then build.
 
 ## Sources and credits
+
+The portraits are pictures from the *Naruto* anime and belong to their owners (Masashi Kishimoto, Shueisha, TV Tokyo, Pierrot). This is a free fan project with no connection to them.
 
 The stats are those of the first three official databooks, as transcribed by the Naruto fan wikis (Narutopedia and Moegirlpedia). The village marks, summons and map paintings are original drawings. The world's coastline is traced from ShadowRebirth's *The Elemental Nations*, and Konohagakure's layout follows a village map by Cooro; the other four villages take ideas from maps by RALEX (@AlexFarkas_Pato).

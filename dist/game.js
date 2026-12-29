@@ -36927,8 +36927,8 @@ function receive(picture, data) {
   arrange();
 }
 var shelfNote = () => {
-  const n = files.length, bad = [...lost].map((p) => p.slice(FOLDER.length + 1));
-  return `${n ? `${n} picture${n === 1 ? "" : "s"}` : "No pictures"} in the naruto-portraits folder.${bad.length ? ` Couldn't show ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? ` and ${bad.length - 5} more` : ""}.` : ""}`;
+  const n = files.length, bundled = Object.keys(PORTRAITS).length, bad = [...lost].map((p) => p.slice(FOLDER.length + 1));
+  return `${bundled ? `${bundled} portraits come with it. ` : ""}${n ? `${n} picture${n === 1 ? "" : "s"}` : "No pictures"} of your own in the naruto-portraits folder.${bad.length ? ` Couldn't show ${bad.slice(0, 5).join(", ")}${bad.length > 5 ? ` and ${bad.length - 5} more` : ""}.` : ""}`;
 };
 
 // src/frontend/studio.ts
@@ -41755,6 +41755,19 @@ function showBox({ title, lines, found = [], buttons }) {
   open2 = holder;
 }
 
+// src/st/portraits.ts
+var HERE = new URL("../portraits/", import.meta.url).href;
+async function loadPortraits(folder = HERE) {
+  const list = await fetch(`${folder}list.json`, { cache: "no-cache" }).then((r) => r.ok ? r.json() : null).catch(() => null);
+  if (!Array.isArray(list))
+    return;
+  for (const file of list) {
+    const path = `${FOLDER}/${file}`;
+    if (isPicture(path))
+      PORTRAITS[nameOf2(path)] = folder + String(file).split("/").map(encodeURIComponent).join("/");
+  }
+}
+
 // src/st/main.ts
 function create(st, lore, kept, attach) {
   const openChat = () => {
@@ -41879,5 +41892,6 @@ function create(st, lore, kept, attach) {
   };
 }
 export {
-  create
+  create,
+  loadPortraits
 };
