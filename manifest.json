@@ -1,0 +1,13 @@
+{
+  "display_name": "Naruto Living World",
+  "loading_order": 90,
+  "requires": [],
+  "optional": [],
+  "js": "index.js",
+  "css": "",
+  "author": "Asbachh",
+  "version": "0.1.0",
+  "homePage": "https://github.com/Asbachh/naruto-living-world-extension-sillytavern",
+  "auto_update": false,
+  "generate_interceptor": "narutoLivingWorldInterceptor"
+}
