@@ -4,7 +4,9 @@ import { renderBook } from "../src/frontend/book";
 import { buildView, fold } from "../src/shared/engine";
 import { fatesOf, renderFates, sealAt, spoken } from "../src/shared/fates";
 import { databookOf, ENTRIES } from "../src/shared/people";
+import { saveRecords } from "../src/shared/records";
 import { factsOf } from "../src/shared/roads";
+import { RESUME } from "../src/shared/save";
 import { DEFAULT_SETTINGS } from "../src/shared/types";
 import { INFO } from "../src/shared/world-info";
 import { knownOf, worldOf } from "../src/shared/world";
@@ -125,6 +127,26 @@ describe("a story of its own", () => {
     const haku = run(at({ ch: "31", scene: "Haku" }, ["NPC Haku: on the bridge → dead (shielding Zabuza)"]), at({ day: 4, ch: "32" }));
     expect(renderFates(haku)).not.toContain("DEAD HERE");
   });
+  describe("deaths a save lists", () => {
+    const save = (list: string, npc = "none") => `===NARUTO_CAMPAIGN_SAVE===\n${at({ day: 20, arc: "NS-ARC-02", ch: "60" })}\nBRANCH LEDGER:\n- Prevented / changed / blocked quests: none\n- Deaths and survivals: ${list}\n- Knowledge: none\nOPERATIONAL STATE:\n- NPC state: ${npc}\n===END_SAVE===`;
+    const dead = (list: string, npc?: string) => saveRecords(save(list, npc)).filter((r) => r.kind === "person").map((r) => `${r.id}: ${[r.state, r.cause].filter(Boolean).join(", ")}`);
+    test("reach the narrator after resuming", () => {
+      const s = fold(msgs(`${RESUME}\n\n${save("Sasuke Uchiha (Day 18, the forest); Haku lives, spared on the bridge")}`, at({ day: 20, arc: "NS-ARC-02", ch: "61", scene: "Sakura Haruno" }))).state;
+      expect(renderFates(s)).toMatch(/DEAD HERE, WHILE THE BOOKS STILL COUNT ON THEM:\n- Sasuke Uchiha .*#7102106/);
+      expect(renderFates(s)).not.toContain("- Haku");
+    });
+    test("are read in the ways the AI writes them", () => {
+      expect(dead("Ino Yamanaka died on Day 20, a stray kunai")).toEqual(["Ino Yamanaka: dead, died on Day 20, a stray kunai"]);
+      expect(dead("Gatō — killed by his own men, Day 15; Zabuza Momochi: dead (Day 15)")).toEqual(["Gatō: dead, killed by his own men, Day 15", "Zabuza Momochi: dead, Day 15"]);
+      expect(dead("Deaths: Gatō (Day 15, his own men), Ino Yamanaka (Day 20). Survivals: Haku (Day 15, Naruto reached him)").map((x) => x.split(":")[0])).toEqual(["Gatō", "Ino Yamanaka"]);
+      expect(dead("Zabuza Momochi and Haku died on the bridge, Day 15").map((x) => x.split(":")[0])).toEqual(["Zabuza Momochi", "Haku"]);
+      expect(dead("Ino Yamanaka (Day 20, a stray kunai)", "Ino Yamanaka: buried in the village")).toEqual(["Ino Yamanaka: buried in the village", "Ino Yamanaka: dead, Day 20, a stray kunai"]);
+    });
+    test("never bury someone who lives, or whoever did the killing", () => {
+      for (const list of ["none", "nobody has died", "Haku lives although canon killed him", "Haku: alive, spared on the bridge", "Asuma Sarutobi (canon killed him, Day 200; here Shikamaru was in time)", "Haku survived, Day 15; Zabuza Momochi (healed, Day 15)", "Survivals: Haku (Day 15)", "Team 7 came home, Day 15"]) expect([list, dead(list)]).toEqual([list, []]);
+      expect(dead("Kakashi Hatake killed Zabuza Momochi, Day 15")).not.toContainEqual(expect.stringContaining("Kakashi"));
+    });
+  });
   test("other eras and made-up people have no book to follow", () => {
     const old = (day: number) => at({ day, arc: "NS-HIST", ch: "none", scene: "Hashirama Senju, Kenta Aoba" }), s = run(old(3), old(4), old(5));
     for (const spoilers of [false, true]) for (const n of ["Hashirama Senju", "Kenta Aoba"]) expect(fates(s, { spoilers })[n]).toMatchObject({ slips: [], blank: true, cut: false });
@@ -148,7 +170,7 @@ describe("the narrator's note", () => {
 });
 
 describe("on the page", () => {
-  const draw = (s: S, person: string, o: Parameters<typeof fatesOf>[2] = {}, ui = {}) => renderBook({ view: buildView(s), known: knownOf(s), book: book(s), fates: fates(s, o), settings: DEFAULT_SETTINGS } as never, { tab: "people", book: "people", person, filter: "", village: "", ...ui } as never, "");
+  const draw = (s: S, person: string, o: Parameters<typeof fatesOf>[2] = {}, ui = {}) => renderBook({ view: buildView(s), known: knownOf(s), book: book(s), fates: fates(s, o), settings: DEFAULT_SETTINGS } as never, { tab: "people", from: null, person, filter: "", village: "", ...ui } as never, "people", "");
   test("sealed slips have a seal to break, and opened ones say both roads", () => {
     const s = run(at({ ch: "30", scene: "Haku" }), at({ day: 4, ch: "33", scene: "Haku", branch: SPARED })), shut = draw(s, "Haku"), open = draw(s, "Haku", { spoilers: true });
     expect(shut.match(/data-act="seal"/g)).toHaveLength(2);

@@ -1,21 +1,19 @@
 {
-  "name": "naruto-living-world-extension-sillytavern",
-  "version": "0.2.0",
+  "name": "shinobi-chronicle-sillytavern",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "bun scripts/build.ts",
-    "test": "bun test",
+    "test": "bun test ./test/ && bun test --preload ./scripts/wired.ts ./test-st/",
     "typecheck": "tsc --noEmit",
     "portraits": "python scripts/portraits.py",
-    "catalog": "python -I scripts/build-catalog.py",
-    "events": "python -I scripts/build-events.py",
-    "roads": "python -I scripts/build-roads.py",
-    "scenes": "python -I scripts/build-scenes.py"
+    "sync": "bun scripts/sync.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "happy-dom": "^21.0.4",
+    "lumiverse-spindle-types": "^0.6.81",
     "typescript": "^5.7.0"
   }
 }

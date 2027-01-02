@@ -26,6 +26,8 @@ const MAIN = ARCS.map((a) => a[0]).filter((t) => !ASIDE.includes(t));
 const FILM_AFTER = "NS-ARC-14";
 export const isStoryQuest = (code: string): boolean => ROW.has(code.replace("#", ""));
 export const arcName = (token: string): string => ARCS.find((a) => a[0] === token)?.[1] ?? "";
+/** The name of the arc the campaign was in on that day. */
+export const arcOn = (s: TrackerState, day: number | null): string => (day === null ? "" : arcName(placeOf(s.marks.filter((m) => m.day === null || m.day <= day).at(-1)?.token ?? "", "")?.arc ?? ""));
 /** The number of the arc a chapter belongs to; the ten of Naruto Gaiden count on from 700. Null past the end. */
 export const arcOfChapter = (chapter: number): number | null => Number(ARCS.filter((a) => MAIN.includes(a[0]) && a[2] <= chapter).at(-1)?.[0].slice(-2) ?? NaN) || null;
 
@@ -155,7 +157,8 @@ export function worldOf(s: TrackerState): World {
     const st: EventStatus = /^(?:SUPERSEDED|DIVERGED|INVALIDATED|CHANGED|PREVENTED)\b/i.test(said) ? "changed"
       : /^BLOCKED\b/i.test(said) ? "blocked"
       : r && !r.open ? "done"
-      : on || /^(?:OPEN|ADVANCED|ACTIVE)\b/i.test(said) ? "now"
+      // A quest the AI never closed is over once the story is past it, unless it's still on the Quests line.
+      : on || (/^(?:OPEN|ADVANCED|ACTIVE)\b/i.test(said) && !(place && past(e, place))) ? "now"
       : bent.has(e.code) ? "changed"
       : swap && e.from7 > swap.upTo ? "fallen"
       : lost && !bend && !lived ? "fallen"
@@ -251,7 +254,7 @@ export type HeardKind =
   | "talk";
 /** A scene of the manga the character was there for. */
 export interface PlayedScene { /** "12", or "700+3". */ chapter: string; name: string; /** What came of it. */ note: string; /** It never came. */ gone: boolean }
-export interface Heard { kind: HeardKind; day: number | null; title: string; text: string; tag: string; /** Story quests only. */ code?: string; /** The latest on a quest under way. */ latest?: string; /** Those played in a story quest, in order. */ scenes?: PlayedScene[] }
+export interface Heard { kind: HeardKind; /** The arc it happened in, by name. Empty before the campaign, and off the books' road. */ arc?: string; day: number | null; title: string; text: string; tag: string; /** Story quests only. */ code?: string; /** The latest on a quest under way. */ latest?: string; /** Those played in a story quest, in order. */ scenes?: PlayedScene[] }
 /** A glimpse of what is to come. No days: it waits for what the character is in, or nobody can say. */
 export interface Glimpse { days: number | null; hint: string; /** Only if the player asked for spoilers. */ title: string }
 export interface Known {
@@ -364,6 +367,7 @@ export function knownOf(s: TrackerState, w: World = worldOf(s), spoilers = false
   }
   const order = (x: Heard) => (x.kind === "now" ? Infinity : x.day ?? -1);
   const events = [...old.slice(-MAX_OLD_NEWS), ...heard].map((x, i) => ({ x, i })).sort((a, b) => order(b.x) - order(a.x) || b.i - a.i).map(({ x }) => x).slice(0, MAX_HEARD);
+  for (const x of events) x.arc = (x.code && arcName(ROW.get(x.code.slice(1))?.arc ?? "")) || arcOn(s, x.day);
   return { ahead: glimpses(w, spoilers), events, seats: seatsOf(s, w, false).map((x) => ({ village: villageName(x.village), who: x.who })), road, hidden };
 }
 

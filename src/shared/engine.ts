@@ -2,16 +2,15 @@ import { lookup } from "./catalog";
 import type { Nature } from "./clash";
 import { conditionsOf, effectiveStats, onPill, recoveryOf, type Condition, type Rest } from "./conditions";
 import { diceCommand, diceListed, footerLines, forgeCards, forgeTerms, isNarutoText, jutsuKey, lastSave, ledgerLines, ledgerOps, parseHeader, parseLine, pastHeader, parseRolls, saveJutsuOps, setDice } from "./parse";
-import { castOf, type Cast } from "./cast";
-import { meet, readMet } from "./people";
-import { parseCombat, parseRecord, saveRecords, splitLedger, briefOf } from "./records";
+import { castOf, samePerson, type Cast } from "./cast";
+import { entryOf, meet, readMet } from "./people";
+import { briefOf, deathsSaid, parseCombat, parseRecord, PRICE, pricesIn, saveRecords, splitLedger } from "./records";
 import { auTitle, headRipples, ledgerRipple, readRipple, rippleChange } from "./ripples";
 import { baseFromPrinted, baseGuess, chakraMax, costOf, hpMax, isLearned, standingFactors, type CostView } from "./rules";
 import { markBeats, readBeat, readSceneLine } from "./scenes";
 import { foesOf, moveOf, sidesOf, watch, type Foe } from "./foes";
 import { tipsOf, type Tip } from "./tips";
 import { plainSeen, sceneOf, witnessed, type Scene } from "./witness";
-import { contractsOf, knowsSummoning, type Contract } from "./summons";
 import { bandOf, type Band } from "./village";
 import { STATS, WOUND_TAGS, type Header, type Jutsu, type LedgerRecord, type ManualEdit, type Op, type Rank, type SignatureItem, type Stat, type TrackerState } from "./types";
 
@@ -29,7 +28,7 @@ const MAX_STOPS = 200;
 export function emptyState(): TrackerState {
   return {
     turn: 0, active: false, header: null, headerTurn: 0, previous: null, since: {}, changes: [],
-    jutsu: [], log: [], dice: false, rolls: [], records: [], known: [], marks: [], quests: {}, branches: {}, ripples: [], ownArcs: [], beats: [], questTitles: {}, briefs: {}, combat: null, foes: [], people: [], journey: [], forged: {}, cardSave: null, corrections: [], warnings: [],
+    jutsu: [], log: [], dice: false, rolls: [], records: [], known: [], marks: [], quests: {}, branches: {}, ripples: [], ownArcs: [], beats: [], questTitles: {}, priced: [], briefs: {}, combat: null, foes: [], people: [], journey: [], forged: {}, cardSave: null, corrections: [], warnings: [],
   };
 }
 
@@ -53,6 +52,14 @@ function briefed(s: TrackerState, r: LedgerRecord): LedgerRecord {
   if (had || !/^(?:ACCEPTED|OFFERED|ASSIGNED|OPEN)\b/i.test(r.state)) return r;
   s.briefs[r.id] = { task: r.cause.charAt(0).toUpperCase() + r.cause.slice(1), full: false };
   return { ...r, cause: "" };
+}
+/** "Bounty: 5,000,000 ryō" is the player's own, and a class, crime or payer that a new price leaves out stays as it was. */
+function bountyIn(s: TrackerState, r: LedgerRecord): LedgerRecord | null {
+  const said = r.id || s.header?.name;
+  if (!said) return null;
+  const was = s.records.find((x) => x.kind === "bounty" && samePerson(x.id, said)), id = was?.id ?? said, rank = /\b[SABCDE]-(?:rank|class)\b/i, more = r.open && PRICE.test(r.state) && was?.open && PRICE.test(was.state);
+  const old = more ? rank.exec(was.state)?.[0] : "";
+  return { ...r, id, key: `bounty:${id}:`.toLowerCase(), state: old && !rank.test(r.state) ? `${old}, ${r.state}` : r.state, cause: r.cause || (more ? was.cause : "") };
 }
 /** Keep a change, and the player's own version of it if they could know. */
 function record(s: TrackerState, change: LedgerRecord, day: string, scene: Scene | null, hidden = false): boolean {
@@ -215,9 +222,8 @@ function apply(s: TrackerState, op: Op): void {
 }
 
 function takeMessage(s: TrackerState, m: SourceMessage): void {
-  if (isNarutoText(m.text)) s.active = true;
   const save = lastSave(m.text);
-  if (m.isUser && s.active) {
+  if (m.isUser) {
     const dice = diceCommand(save ? m.text.replace(save, "") : m.text);
     if (dice !== null) {
       s.dice = dice;
@@ -227,8 +233,6 @@ function takeMessage(s: TrackerState, m: SourceMessage): void {
   // A player's message counts only when it pastes a save or a header to resume from.
   if (m.isUser && !save && !/\b(resume|load game|import save|continue run)\b|Naruto_Start_Continuer/i.test(m.text)) return;
   const header = parseHeader(save ?? m.text);
-  if (header) s.active = true;
-  if (!s.active) return;
   if (!m.isUser && (header || s.header)) s.turn++;
 
   if (!m.isUser) {
@@ -273,6 +277,9 @@ function takeMessage(s: TrackerState, m: SourceMessage): void {
     for (const l of footerLines(save)) if (/^MET /.test(l)) readMet(s, l);
     s.cardSave = { text: save, turn: s.turn };
   }
+  const items: string[] = [];
+  let priced = false;
+  const known = (r: LedgerRecord) => !!entryOf(r.id) || [...s.people.map((a) => a.name), ...s.records.filter((x) => x.kind === "person" || x.kind === "bond").map((x) => x.id)].some((n) => samePerson(n, r.id));
   for (const l of ledgerLines(m.text)) {
     branch(s, l.text);
     for (const op of ledgerOps(l.text)) {
@@ -282,10 +289,15 @@ function takeMessage(s: TrackerState, m: SourceMessage): void {
     s.log.push({ ...l, turn: s.turn, seen: splitLedger(l.text).map((item) => {
       const moved = rippleChange(item);
       if (moved) return ledgerRipple(s, moved, scene);
-      const r = parseRecord(item);
+      const read = parseRecord(item), r = read?.kind === "bounty" ? bountyIn(s, read) : read;
+      if (r?.kind === "bounty" || /^(?:Bingo Book|Bounty):?\s+(?:none|nothing|no)\b/i.test(item)) priced = true;
+      else if (!r) items.push(item);
+      const dead = (!r || r.kind === "mission" ? deathsSaid(item) : []).filter(known).map((x) => record(s, x, l.day, scene));
+      if (!r && dead.length) return dead.includes(true);
       return r ? record(s, r, l.day, scene, markBeats(s, r, l.day, scene)) : !scene || plainSeen(item, scene);
     }) });
   }
+  if (!m.isUser && !save) s.priced = priced ? [] : [...s.priced, ...[pastHeader(m.text).replace(/^[ \t]*\[LEDGER [^\r\n]*$/gm, ""), ...items].flatMap(pricesIn).map((text) => ({ text, day: s.header?.day ?? null }))].slice(-3);
 }
 
 function applyEdit(s: TrackerState, e: ManualEdit, orphan: boolean): void {
@@ -310,9 +322,13 @@ export interface FoldResult {
  * Rebuild the state from the chat every time, so swipes, edits and deletes
  * undo themselves. `upTo` stops after that many replies.
  */
-export function fold(messages: SourceMessage[], edits: ManualEdit[] = [], upTo?: number): FoldResult {
+/** `ours`: it is known to be the Naruto card's chat, whatever the text says. */
+export function fold(messages: SourceMessage[], edits: ManualEdit[] = [], upTo?: number, ours = messages.some((m) => isNarutoText(m.text))): FoldResult {
   const s = emptyState();
   const turnMessages: string[] = [];
+  // One sign anywhere will do: the rest of the chat may have a garbled token, or none.
+  if (!ours) return { state: s, turnMessages, unused: [] };
+  s.active = true;
   const ids = new Set(messages.map((m) => m.id));
   const swipes = new Map(messages.map((m) => [m.id, m.swipe ?? ""]));
   const stale = (e: ManualEdit) => !!e.on && swipes.get(e.on.id) !== e.on.swipe;
@@ -334,7 +350,7 @@ export function fold(messages: SourceMessage[], edits: ManualEdit[] = [], upTo?:
     const before = s.turn;
     takeMessage(s, m);
     if (s.turn > before) turnMessages.push(m.id);
-    if (upTo !== undefined && s.turn > upTo) return { state: fold(messages.slice(0, messages.indexOf(m)), edits.filter((e) => done.has(e))).state, turnMessages, unused };
+    if (upTo !== undefined && s.turn > upTo) return { state: fold(messages.slice(0, messages.indexOf(m)), edits.filter((e) => done.has(e)), undefined, true).state, turnMessages, unused };
     run((e) => e.after === m.id, false);
   }
   run(() => true, true);
@@ -369,9 +385,6 @@ export interface TrackerView {
   tips: Tip[];
   /** The forehead protector the Identity line describes. */
   band: Band | null;
-  contracts: Contract[];
-  /** Summoning is learned, whether or not a contract is on record. */
-  summons: boolean;
   cast: Cast;
   checks: string[];
 }
@@ -396,5 +409,5 @@ export function buildView(state: TrackerState, sheets = false): TrackerView {
   for (const j of jutsu) if (j.learned && j.cost.mismatch) checks.push(`${j.name}: the header prints ${j.printed}, the card's arithmetic gives ${j.cost.standing}.`);
   if (state.header && state.headerTurn < state.turn) checks.push("The latest reply had no WORLD STATE header; showing the last one.");
   const effective = effectiveStats(h), foes = foesOf(state, effective.Int, sheets);
-  return { state, conditions, effective, recovery: recoveryOf(h), jutsu, incoming: incomingOf(state), foes, tips: tipsOf(state, jutsu, effective, foes), band: h && bandOf(h), contracts: contractsOf(state), summons: knowsSummoning(state), cast: castOf(state), checks: [...checks, ...state.warnings.slice(-6)] };
+  return { state, conditions, effective, recovery: recoveryOf(h), jutsu, incoming: incomingOf(state), foes, tips: tipsOf(state, jutsu, effective, foes), band: h && bandOf(h), cast: castOf(state), checks: [...checks, ...state.warnings.slice(-6)] };
 }

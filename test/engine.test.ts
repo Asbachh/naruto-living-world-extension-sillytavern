@@ -1,19 +1,16 @@
-import { cleanLook, locksOf, MARKS, MIXABLE, PATTERNS, type PowerLook, PUPILS, SHAPES, TAIL_KINDS, tidyEye, tidyMix } from "../src/shared/looks";
-import { EYES, type LookEdit, setEye, setField } from "../src/frontend/lookform";
 import { describe, expect, test } from "bun:test";
+import { DEFAULT_SETTINGS, type Jutsu } from "../src/shared/types";
 import { conditionsOf, statsOn } from "../src/shared/conditions";
 import { bodyPanel, spotOf } from "../src/frontend/body";
-import { auraOf, renderPowers } from "../src/frontend/powers";
-import { quest } from "../src/frontend/view";
+import { renderSheet } from "../src/frontend/tabs/sheet";
+import { quest } from "../src/frontend/records";
 import { lookup, search } from "../src/shared/catalog";
 import { buildView, fold } from "../src/shared/engine";
 import { parseHeader, parseLine, regionsOf } from "../src/shared/parse";
-import { hostArt } from "../src/frontend/cloak";
-import { BODY, large } from "../src/frontend/dummy";
-import { garbOf } from "../src/frontend/garb";
+import { formsNow } from "../src/shared/forms";
 import { powersOf } from "../src/shared/powers";
 import { renderTracker } from "../src/shared/prompt";
-import { chakraMax, costOf } from "../src/shared/rules";
+import { chakraMax, costOf, rankGap } from "../src/shared/rules";
 import { buildSave, RESUME } from "../src/shared/save";
 import { parseCombat, parseRecord } from "../src/shared/records";
 import { MAP_PATHS } from "../src/frontend/map-data";
@@ -38,6 +35,15 @@ describe("header", () => {
     expect(h.tools).toEqual([{ name: "kunai", count: 6 }, { name: "smoke bombs", count: 2 }]);
     expect(h.scene).toContain("Kakashi");
     expect(h.hooks).toBe("Iruka promised ramen");
+  });
+  test("a style above Master", () => {
+    const h = parseHeader(header().replace(/Styles: .*? — Signature/, "Styles: Wind Kami 5/5 · Taijutsu Master 5/5 · Ninjutsu Novice 2/5 — Signature"))!;
+    expect(h.styles).toEqual([{ name: "Wind", rank: "Kami", progress: 5 }, { name: "Taijutsu", rank: "Master", progress: 5 }, { name: "Ninjutsu", rank: "Novice", progress: 2 }]);
+    const page = renderSheet({ persona: { allowed: true, picture: null }, settings: DEFAULT_SETTINGS, known: { events: [] }, view: buildView(run(START, reply().replace(/Styles: .*? — Signature/, "Styles: Wind Kami 5/5 · Taijutsu Master 5/5 — Signature"))) } as never, { editing: null } as never, "styles");
+    expect(page).toContain('<b>Wind</b><span class="nlw-tag">Kami</span></div></div>'); // nothing stands above it
+    expect(page).toContain("Full: a world-famous feat can make it Kami");
+    const wind = { nature: "Wind Release", kind: "Ninjutsu", name: "Rasenshuriken" };
+    expect([rankGap({ ...wind, rank: "S" } as Jutsu, h), rankGap({ ...wind, nature: "", rank: "B" } as Jutsu, h)]).toEqual([0, 2]);
   });
   test("extra pools, the seal, Special Jōnin and missing ***", () => {
     const t = header().replace("Chakra 92/120", "Chakra 2050/2050 · Tailed Beast 45000/45000 · Sight 9/10 · Cursed Seal: Lv 2").replace("Chakra: Genin", "Chakra: Special Jōnin").replace(/\n\*\*\*$/, "");
@@ -84,6 +90,11 @@ describe("jutsu library", () => {
     expect(J(s, "Shadow Clone")).toMatchObject({ learned: true, base: 25, perClone: 5, stage: "Usable" });
     expect(J(s, "Gale Palm").cost).toMatchObject({ standing: 30, efficiency: 50, mismatch: false });
     expect(J(s, "Substitution").seals).toContain("Tiger");
+  });
+  test("a reply without a header is asked to bring it back, out-of-character ones too", () => {
+    const note = renderTracker(buildView(run(START, reply(), "go", "Rain, and no header.")));
+    expect(note).toContain("The last reply printed no header. Every reply carries one, out-of-character answers too. Restore this one, updated:");
+    expect(renderTracker(buildView(run(START, reply())))).not.toContain("printed no header");
   });
   test("better control lowers the cost and flags an outdated header", () => {
     const s = run(START, reply(), "train", reply({ control: "Precise" }));
@@ -360,8 +371,7 @@ describe("eyes, beasts and forms", () => {
   const eye = (blood: string) => powersOf(with_(blood)).eyes.map((e) => [e.kind, e.tomoe, e.side, e.transplant].join());
   test("an ordinary shinobi shows none", () => {
     expect(powersOf(with_(""))).toEqual({ eyes: [], sight: null, beast: null, gates: 0, sage: null, seal: null, modes: [] });
-    expect(renderPowers(with_(""), "")).toBe("");
-    expect(auraOf(with_(""))).toBe("");
+    expect(formsNow(with_(""))).toEqual([]);
     const orphan = parseHeader(header().replace("Konoha orphan", "orphan of the Nine-Tails attack, Uchiha clan"))!;
     expect(powersOf(orphan)).toMatchObject({ eyes: [], beast: null });
   });
@@ -383,69 +393,12 @@ describe("eyes, beasts and forms", () => {
     expect(mix("Rinnegan and Sharingan hybrid")).toEqual([["rinnegan", "sharingan"]]);
     expect(mix("Sharingan 3 tomoe (left) + Rinnegan (right)")).toEqual([["sharingan", "left"], ["rinnegan", "right"]]);
     expect(mix("Rinnegan + Sharingan (dormant)")).toEqual([["rinnegan", null]]);
-    expect(renderPowers(with_("Rinnegan + Sharingan"), "")).toContain("Rinnegan + Sharingan</h4>");
   });
   test("sage mode shows as a flag too, but not once it is over", () => {
     const sage = (tag: string) => powersOf(with_("", "", { tags: `[${tag}]` })).sage;
     expect(sage("Six Paths Sage Mode")).toEqual({ now: 0, max: 0, kind: "sixpaths" });
     for (const no of ["Sage Mode: exhausted", "not in Sage Mode", "Sage Mode training"]) expect(sage(no)).toBeNull();
     expect(powersOf(with_("Snake Sage", "Sage 70/100")).sage).toMatchObject({ kind: "snake", max: 100 });
-  });
-  test("a design changes the picture and its note, and nothing else", () => {
-    const h = with_("Sharingan 3 tomoe (left eye, transplanted)", "Tailed Beast 90000/90000");
-    const plain = renderPowers(h, ""), made = renderPowers(h, "", { "eyes:sharingan": { both: { iris: "#2a6ae0", pupil: "cross" } }, "beast:9": { hide: "#8a3fd0" } });
-    const words = (html: string) => html.replace(/<svg[^]*?<\/svg>|<p class="nlw-seen">[^]*?<\/p>/g, "").replace(/<[^>]+>/g, " ");
-    expect(made).toContain("A violet beast.");
-    expect(made).toContain("#2a6ae0");
-    expect(plain).not.toContain("#2a6ae0");
-    expect(words(made)).toBe(words(plain));
-    expect(made.match(/class="tail lit"/g)).toHaveLength(9);
-    expect(auraOf(h, { "beast:9": { hide: "#8a3fd0" } })).toBe("beast own");
-    // "Both" leaves the ordinary eye of a one-eyed transplant ordinary.
-    expect(made.match(/id="nlw-iris-r"[^]*?<\/radialGradient>/)![0]).not.toContain("#2a6ae0");
-  });
-  test("every part a player can pick draws something of its own", () => {
-    const h = with_("Mangekyō Sharingan", "Sight 8/10 · Tailed Beast 30000/30000 · Cursed Seal: Lv 1");
-    const art = (key: string, look: PowerLook) => renderPowers(h, "", { [key]: look }).replace(/<p class="nlw-seen">[^]*?<\/p>/g, "");
-    const all = [...MIXABLE.map((m) => art("eyes:mangekyo", { both: { mix: [m] } })), ...PATTERNS.map((pattern) => art("eyes:mangekyo", { both: { pattern } })), ...PUPILS.map((pupil) => art("eyes:mangekyo", { both: { mix: ["rinnegan"], pupil, tomoe: 4 } })),
-      ...SHAPES.map((shape) => art("beast:3", { shape })), ...TAIL_KINDS.map((tails) => art("beast:3", { tails })), ...MARKS.map((mark) => art("seal:any", { mark }))];
-    for (const html of all) expect(html).not.toMatch(/undefined|NaN|\[object/);
-    // Three picks are what this character already has (Mangekyō, shrimp tails, the mark of Heaven), so they draw the same plain card.
-    expect(new Set(all).size).toBe(all.length - 2);
-  });
-  test("whatever a player taps, an iris never carries a pattern, tomoe and rings at once", () => {
-    const e: LookEdit = { key: "eyes:own", draft: {}, side: "both", more: true };
-    const l = () => e.draft.both ?? {};
-    const picks: Array<[string, string[]]> = [["pattern", ["", ...PATTERNS]], ["points", ["2", "8"]], ["tomoe", ["", "0", "1", "3", "6", "9"]], ["rings", ["", "0", "2", "4"]], ["pupil", ["", ...PUPILS]]];
-    let seed = 7;
-    const roll = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
-    for (let i = 0; i < 4000; i++) {
-      if (roll(4) === 0) setEye(e, roll(EYES.length + 1) - 1 < 0 ? null : roll(EYES.length));
-      else { const [field, values] = picks[roll(picks.length)]!; setField(e, field, values[roll(values.length)]!, l().mix ?? ["own"]); }
-      const now = l(), drawn = !!now.pattern && now.pattern !== "none", base: readonly string[] = now.mix ?? ["own"];
-      expect(drawn && (!!now.tomoe || now.rings !== undefined)).toBe(false);
-      expect(drawn && base.includes("rinnegan")).toBe(false);
-      for (const field of Object.keys(locksOf(base, now))) expect(now).not.toHaveProperty(field);
-      expect(tidyEye(base, now)).toEqual(now);
-    }
-    expect(tidyMix(["mangekyo", "rinnegan", "toad", "snake"])).toEqual(["mangekyo", "toad"]);
-    expect(tidyMix(["sharingan", "toad", "rinnegan"])).toEqual(["sharingan", "toad", "rinnegan"]);
-    for (const [, eye] of EYES) expect(tidyEye([], eye)).toEqual(eye);
-  });
-  test("one eye starts from the shared design and can leave it", () => {
-    const e: LookEdit = { key: "eyes:sharingan", draft: { both: { mix: ["rinnegan"], iris: "#112233" } }, side: "left", more: false };
-    setField(e, "pupil", "slit", ["rinnegan"]);
-    expect(e.draft.left).toEqual({ mix: ["rinnegan"], iris: "#112233", pupil: "slit" });
-    setEye(e, null);
-    expect(e.draft.left).toEqual({ bare: true });
-    const art = (draft: PowerLook) => renderPowers(with_("Sharingan 3 tomoe"), "", { "eyes:sharingan": draft }).match(/id="nlw-iris-l"[^]*?<\/defs>/)![0];
-    expect(art(e.draft)).toBe(art({}));
-  });
-  test("a stored design keeps only safe, known values", () => {
-    expect(cleanLook("eyes:x", { both: { iris: "red;}<b>", ink: "#ABCDEF", mix: ["toad", "toad", "nope", 5], tomoe: 99, pupil: "<i>" }, left: {}, evil: { iris: "#000000" } })).toEqual({ both: { ink: "#abcdef", mix: ["toad"] } });
-    expect(cleanLook("beast:9", { hide: `#fff" onload="x`, shape: "wolf" })).toEqual({ shape: "wolf" });
-    for (const none of [null, "x", {}, { both: { mix: [] } }]) expect(cleanLook("eyes:x", none)).toBeNull();
-    expect(cleanLook("gates:1", { ink: "#000000" })).toBeNull();
   });
   test("an original eye keeps the name and stage the header prints", () => {
     const own = (blood: string) => powersOf(with_(blood)).eyes.map((e) => [e.kind, e.name, e.side].join());
@@ -454,22 +407,11 @@ describe("eyes, beasts and forms", () => {
     expect(own("Shion's prophetic eyes")).toEqual(["own,Shion's prophetic eyes,"]);
     for (const no of ["Mind's Eye of the Kagura", "Ice Release", "Kokugan (dormant)", "Sharingan (not yet awakened)", "blind left eye"]) expect(own(no)).toEqual([]);
     expect(powersOf(parseHeader(header().replace("Sora Takahashi", "Logan Morgan"))!).eyes).toEqual([]);
-    expect(renderPowers(with_("Kokugan stage 2"), "")).toContain("Stage 2");
-  });
-  test("every Mangekyō belongs to its owner, and stays theirs after a transplant", () => {
-    const art = (name: string, blood = "Mangekyō Sharingan") => renderPowers(parseHeader(header({ ck: "92/120 · Sight 8/10" }).replace("| Wind · Fire", `| Wind · Fire | ${blood}`).replace("Sora Takahashi", name))!, "").match(/<svg[^]*<\/svg>/)![0];
-    const cast = ["Aki", "Ren", "Kenji", "Sora", "Hana", "Daichi", "Yuki", "Riku", "Emi", "Taro", "Mei", "Jiro"];
-    expect(new Set(cast.map((n) => art(`${n} Uchiha`))).size).toBe(cast.length);
-    expect(art("Aki Uchiha")).toBe(art("Aki Uchiha"));
-    expect(art("Aki Uchiha", "Mangekyō Sharingan (transplanted, Shisui's)")).toBe(art("Shisui Uchiha"));
-    expect(art("Aki Uchiha", "Mangekyō Sharingan (four-point star)")).not.toBe(art("Aki Uchiha"));
   });
   test("the Ten-Tails and original beasts", () => {
     expect(powersOf(with_("Jinchūriki of the Ten-Tails")).beast).toMatchObject({ tails: 10, name: "", pool: null });
-    expect(renderPowers(with_("Ten-Tails Jinchūriki", "Tailed Beast 40000/100000"), "").match(/class="tail lit"/g)).toHaveLength(4);
     expect(powersOf(with_("Jinchūriki of the Ashen Wolf", "Tailed Beast 12000/30000")).beast).toMatchObject({ tails: 3, name: "Ashen Wolf" });
     expect(powersOf(with_("Jinchūriki of the Three-Tailed Wolf")).beast).toMatchObject({ tails: 3, name: "Three-Tailed Wolf" });
-    expect(renderPowers(with_("Jinchūriki of the Ashen Wolf"), "")).toContain("Ashen Wolf");
     for (const canon of ["Nine-Tailed Demon Fox", "Eight-Tailed Giant Ox", "One-Tail", "Kurama", "Kyūbi"]) expect(powersOf(with_(`Jinchūriki of the ${canon}`)).beast).toMatchObject({ name: "" });
     for (const none of ["Jinchūriki of Konoha", "Jinchūriki of the Hidden Leaf", "Host of the Crane Inn"]) expect(powersOf(with_(none)).beast).toBeNull();
   });
@@ -479,10 +421,6 @@ describe("eyes, beasts and forms", () => {
     expect(powersOf(with_("Jinchūriki of the Two-Tails")).beast).toMatchObject({ tails: 2, pool: null });
     expect(powersOf(with_("Jinchūriki"))).toMatchObject({ beast: null });
     expect(powersOf(with_("", "Tailed Beast 120/700")).beast).toMatchObject({ tails: 0 });
-    expect(renderPowers(with_("", "Tailed Beast 120/700"), "")).toContain("Tailed Beast");
-    const html = renderPowers(with_("", "Tailed Beast 25000/90000"), "");
-    expect(html.match(/class="tail lit"/g)).toHaveLength(3);
-    expect(html.match(/class="tail"/g)).toHaveLength(6);
   });
   test("the cloak counts tails only when the header does", () => {
     const cloak = (tag: string) => powersOf(with_("", "Tailed Beast 45000/45000", { tags: `[${tag}]` })).beast;
@@ -507,86 +445,6 @@ describe("eyes, beasts and forms", () => {
     expect(form("Nine-Tails chakra cloak (lent by Naruto)", "", "")).toBeNull();
     expect(form("chakra cloak", "", "")).toBeNull();
   });
-  test("the host is drawn in the stage it wears, with the header's tails", () => {
-    const html = (tag: string, max = 90000, looks = {}) => renderPowers(with_("", `Tailed Beast 9000/${max}`, tag ? { tags: `[${tag}]` } : {}), "", looks);
-    expect(html("")).not.toContain("nlw-host");
-    expect(html("chakra cloak: 3 tails")).toMatch(/Version 1 Cloak[^]*3 tails out[^]*3\/9/);
-    expect(html("chakra cloak: 3 tails").match(/<svg[^]*?nlw-host[^]*?<\/svg>/)![0].match(/class="tail"/g)).toHaveLength(3);
-    // Kurama's stages: chakra seeping out, the shroud, dark flesh, a skeleton at six tails, bare muscle at eight.
-    const drawn = (tag: string) => html(tag).match(/<svg[^]*?nlw-host[^]*?<\/svg>/)![0];
-    expect(drawn("chakra cloak")).not.toContain('class="tail"');
-    expect(new Set(["chakra cloak", "chakra cloak: 1 tail", "chakra cloak: 4 tails", "chakra cloak: 6 tails", "chakra cloak: 7 tails", "chakra cloak: 8 tails"].map(drawn)).size).toBe(6);
-    expect(html("chakra cloak: 4 tails")).not.toContain("skeleton");
-    expect(html("chakra cloak: 6 tails")).toContain("skeleton");
-    // Every stage stands on the same sheet, and an id is never used twice in one picture.
-    for (const tag of ["chakra cloak", "chakra cloak: 3 tails", "chakra cloak: 4 tails", "chakra cloak: 6 tails", "chakra cloak: 8 tails", "Nine-Tails Chakra Mode", "Kurama Mode"]) {
-      const ids = [...drawn(tag).matchAll(/ id="([^"]+)"/g)].map((m) => m[1]!);
-      expect(drawn(tag)).toContain('viewBox="0 0 340 334"');
-      // The host is the Status page's own body figure in every stage but the eighth tail, where the fox has taken its place.
-      for (const part of [BODY.head, BODY.torso, BODY.arm, BODY.leg]) expect([tag, drawn(tag).includes(`d="${large(part)}"`)]).toEqual([tag, !tag.includes("8 tails")]);
-      expect([tag, ids.filter((id, i) => ids.indexOf(id) !== i)]).toEqual([tag, []]);
-      expect([tag, [...drawn(tag).matchAll(/(?:url\(|href=")#([\w-]+)/g)].map((m) => m[1]!).filter((id) => !ids.includes(id))]).toEqual([tag, []]);
-      expect(drawn(tag)).not.toMatch(/NaN|undefined|Infinity/);
-    }
-    for (const n of [1, 4, 6, 8]) expect(drawn(`chakra cloak: ${n} tails`).match(/class="tail"/g)).toHaveLength(n);
-    expect(html("Version 2", 80000)).toContain("Version 2 Cloak");
-    expect(html("Nine-Tails Chakra Mode")).toMatch(/nlw-host mode[^]*Nine-Tails Chakra Mode/);
-    expect(html("Nine-Tails Chakra Mode")).toContain("drains your own chakra");
-    expect(html("Kurama Mode")).toMatch(/nlw-host mode[^]*>Kurama Mode</);
-    expect(html("Kurama Mode")).not.toContain("drains your own chakra");
-    expect(drawn("Nine-Tails Chakra Mode")).not.toBe(drawn("Kurama Mode"));
-    // In Version 2 every host takes the shape of its beast. Only Kurama's grows bones, and the Eight-Tails wears an ox skull.
-    const of = (tails: number, form: "shroud" | "flesh" | "mode", out = 0) => hostArt({ tails, name: "", pool: null, half: false, cloak: true, form, out, linked: false });
-    const skullOf = (svg: string) => svg.match(/id="nlw-hsk"><path d="([^"]+)"/)?.[1], others = [1, 2, 3, 4, 5, 6, 7, 8];
-    expect(new Set(others.map((n) => of(n, "flesh").replace(/<g class="tail">[^]*?<\/g><\/g>/g, ""))).size).toBe(8);
-    for (const n of others) {
-      const svg = of(n, "flesh");
-      expect([n, !!skullOf(svg), svg.includes('id="nlw-hrb"'), svg.match(/class="tail"/g)?.length]).toEqual([n, n === 8, false, n]);
-      for (const part of [BODY.head, BODY.torso, BODY.arm, BODY.leg]) expect(svg).toContain(`d="${large(part)}"`);
-      // Nothing the beast puts on the head comes down over the eyes.
-      for (const [x, y] of (garbOf(n, "").head ?? []).flatMap((piece) => piece.half ?? [])) expect([n, x, x < 32 && y > 40]).toEqual([n, x, false]);
-    }
-    // Kurama's is a fox's frame: ribs, forelegs and hind legs of its own, worn outside a body that still shows.
-    for (const out of [6, 7]) for (const id of ["nlw-hrb", "nlw-hfl", "nlw-hfr", "nlw-hhl", "nlw-hhr", "nlw-hsk", "nlw-hto"]) expect([out, id, of(9, "flesh", out).includes(`id="${id}"`)]).toEqual([out, id, true]);
-    for (const out of [6, 7]) { const ids = [...of(9, "flesh", out).matchAll(/ id="([^"]+)"/g)].map((m) => m[1]!); expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]); }
-    // At eight tails nothing of the host is left: a skinless fox stands there, with no skeleton outside it and no plain head.
-    for (const out of [8, 9]) {
-      const art = of(9, "flesh", out), ids = [...art.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]!);
-      expect(ids.filter((id, i) => ids.indexOf(id) !== i)).toEqual([]);
-      for (const id of ["nlw-hfh", "nlw-hfc", "nlw-htk", "nlw-hal", "nlw-har", "nlw-htl", "nlw-htr", "nlw-hll", "nlw-hlr"]) expect([out, id, ids.includes(id)]).toEqual([out, id, true]);
-      expect([out, art.match(/class="tail"/g)?.length]).toEqual([out, out]);
-      for (const id of ["nlw-hhe", "nlw-hrb", "nlw-hsk"]) expect([out, id, ids.includes(id)]).toEqual([out, id, false]);
-      for (const [, id] of art.matchAll(/url\(#([^)]+)\)/g)) expect([out, id, ids.includes(id!)]).toEqual([out, id, true]);
-    }
-    // That body is Kurama's alone: no other beast has it at any number of tails, nor an original one with nine.
-    for (let tails = 1; tails <= 8; tails++) for (let out = 0; out <= tails; out++) for (const form of ["shroud", "flesh", "mode"] as const) expect([tails, form, out, /nlw-h(?:fh|fc|tk|meat2?)"/.test(of(tails, form, out))]).toEqual([tails, form, out, false]);
-    for (const out of [8, 9]) expect(hostArt({ tails: 9, name: "Ashen Beast", pool: null, half: false, cloak: true, form: "flesh", out, linked: false })).not.toContain('id="nlw-hfc"');
-    for (let out = 0; out < 8; out++) expect(of(9, "flesh", out)).not.toContain('id="nlw-hfc"');
-    // A skull is worn like a hood: it ends above the eyes, and the host's own eyes and mouth glow below it.
-    for (const [n, out] of [[8, 0], [9, 6], [9, 7]] as const) {
-      const svg = of(n, "flesh", out), ys = [...skullOf(svg)!.matchAll(/-?[\d.]+ (-?[\d.]+)/g)].map((m) => Number(m[1]));
-      expect([n, Math.max(...ys) < 37.5, Math.min(...ys) > -100, svg.match(/<ellipse cx="-?21" cy="50"/g)?.length]).toEqual([n, true, true, 2]);
-    }
-    for (const n of [1, 2, 3, 4, 5, 6, 7, 8, 9]) {
-      expect([n, of(n, "shroud", n).match(/class="tail"/g)?.length]).toEqual([n, n]);
-      expect([n, of(n, "mode").includes("M-9 0A9 9 0 1 1")]).toEqual([n, n === 9]);
-      for (const svg of [of(n, "shroud", n), of(n, "flesh"), of(n, "mode")]) {
-        const ids = [...svg.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]!);
-        expect([n, ids.filter((id, i) => ids.indexOf(id) !== i), [...svg.matchAll(/(?:url\(|href=")#([\w-]+)/g)].map((m) => m[1]!).filter((id) => !ids.includes(id)), /NaN|undefined|Infinity/.test(svg)]).toEqual([n, [], [], false]);
-      }
-    }
-    expect(of(2, "shroud", 2)).toContain("--glow:#2f86ee");
-    expect(of(2, "flesh")).toContain("--glow:#c41c0c");
-    for (const shape of ["wolf", "dragon", "serpent", "bird", "shade"] as const) expect(hostArt({ tails: 5, name: "Ashen Beast", pool: null, half: false, cloak: true, form: "flesh", out: 0, linked: false }, { shape })).not.toMatch(/NaN|undefined|Infinity/);
-    expect(html("Two-Tails Chakra Mode", 20000)).toContain("Two-Tails Chakra Mode");
-    const beast = html("Tailed Beast Mode");
-    expect(beast).not.toContain("nlw-host");
-    expect(beast).toMatch(/class="rider"[^]*Tailed Beast Mode/);
-    expect(html("Tailed Beast Mode", 80000)).not.toContain('class="rider"');
-    expect(html("Nine-Tails Chakra Mode", 90000, { "beast:9": { hide: "#7a3cff" } })).not.toContain("#ffc62e");
-    expect(auraOf(with_("", "Tailed Beast 9000/90000", { tags: "[Nine-Tails Chakra Mode]" }))).toBe("beast own");
-    expect(renderPowers(with_("Jinchūriki of the Ashen <img src=x> Wolf", "Tailed Beast 9000/30000", { tags: "[Chakra Mode]" }), "")).not.toContain("<img");
-  }, 20_000); // near Bun's 5 s default on a busy machine
   test("the Ten-Tails' host has two states and no cloak", () => {
     const beast = (tag: string, blood = "Jinchūriki of the Ten-Tails", vitals = "Tailed Beast 100000/100000") => powersOf(with_(blood, vitals, tag ? { tags: `[${tag}]` } : {})).beast;
     const form = (tag: string, blood?: string, vitals?: string) => { const b = beast(tag, blood, vitals); return b && `${b.form}${b.out || ""}`; };
@@ -602,20 +460,17 @@ describe("eyes, beasts and forms", () => {
     expect(form("uncontrolled", "", "")).toBeNull();
     expect(form("Six Paths Sage Mode", "", "Tailed Beast 90000/90000")).toBe("");
     expect(form("uncontrolled", "Jinchūriki of the Four-Tails", "Tailed Beast 40000/40000")).toBe("");
-    const html = (tag: string, looks = {}) => renderPowers(with_("Jinchūriki of the Ten-Tails", "Tailed Beast 100000/100000", { tags: `[${tag}]` }), "", looks);
-    expect(html("Uncontrolled Sage Mode")).toMatch(/nlw-host feral[^]*Uncontrolled Sage Mode[^]*lost to it/);
-    expect(html("Controlled Sage Mode")).toMatch(/nlw-host sage[^]*Controlled Sage Mode[^]*Truth-Seeking Balls are yours/);
-    for (const tag of ["Uncontrolled Sage Mode", "Controlled Sage Mode"]) for (const looks of [{}, { "beast:10": { hide: "#7a3cff" } }]) {
-      const svg = html(tag, looks).match(/<svg[^]*?nlw-host[^]*?<\/svg>/)![0], ids = [...svg.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]!);
-      expect(html(tag, looks)).not.toMatch(/Version [12]|tails out/);
-      for (const part of [BODY.head, BODY.torso, BODY.arm, BODY.leg]) expect(svg).toContain(`d="${large(part)}"`);
-      expect([tag, svg.includes('class="tail"'), ids.filter((id, i) => ids.indexOf(id) !== i), [...svg.matchAll(/(?:url\(|href=")#([\w-]+)/g)].map((m) => m[1]!).filter((id) => !ids.includes(id)), /NaN|undefined|Infinity/.test(svg)]).toEqual([tag, false, [], [], false]);
-    }
-    expect(html("Controlled Sage Mode", { "beast:10": { hide: "#7a3cff" } })).toContain("--glow:#7a3cff");
   });
   test("gates, sage mode and the cursed seal", () => {
     expect(powersOf(with_("", "Gates 6/8 · Sage 70/100 · Cursed Seal: Lv 2"))).toMatchObject({ gates: 6, sage: { now: 70, max: 100 }, seal: { level: 2 } });
-    expect(auraOf(with_("", "Gates 6/8 · Cursed Seal: Lv 2"))).toBe("g6 marked m2");
-    expect(renderPowers(with_("", "Gates 6/8"), "").match(/class="door on"/g)).toHaveLength(6);
+  });
+  test("the line of active forms names what is on, and no eye the header leaves closed", () => {
+    const now = (blood: string, vitals = "", tag = "") => formsNow(with_(blood, vitals, tag ? { tags: `[${tag}]` } : {}));
+    expect(now("Sharingan 2 tomoe")).toEqual([]);
+    expect(now("Sharingan 2 tomoe", "", "Sharingan active")).toEqual(["Sharingan (2 tomoe)"]);
+    expect(now("", "Tailed Beast 9000/90000", "Version 1, 3 tails")).toEqual(["Version 1, 3 tails"]);
+    expect(now("", "Gates 6/8 · Cursed Seal: Lv 2")).toEqual(["Cursed Seal level 2", "Gate 6"]);
+    expect(now("", "", "Sage Mode")).toEqual(["Sage Mode"]);
+    expect(now("", "", "fatigue")).toEqual([]);
   });
 });

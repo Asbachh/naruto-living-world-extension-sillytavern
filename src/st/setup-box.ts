@@ -14,7 +14,7 @@ let open: HTMLElement | null = null;
 export function closeBox(): void { open?.remove(); open = null; }
 export function showBox({ title, lines, found = [], buttons }: BoxText): void {
   closeBox();
-  const { holder, root } = box("naruto-living-world-setup", CSS), el = (tag: string, text = "") => Object.assign(document.createElement(tag), { textContent: text });
+  const { holder, root } = box("shinobi-chronicle-setup", CSS), el = (tag: string, text = "") => Object.assign(document.createElement(tag), { textContent: text });
   const section = el("section"), list = el("ul"), row = el("div");
   section.setAttribute("role", "status");
   section.append(el("h2", title));

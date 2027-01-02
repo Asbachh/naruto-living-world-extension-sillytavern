@@ -30,7 +30,7 @@ export interface Pool {
   max: number;
 }
 
-export const STYLE_RANKS = ["Untrained", "Novice", "Adept", "Skilled", "Expert", "Master"] as const;
+export const STYLE_RANKS = ["Untrained", "Novice", "Adept", "Skilled", "Expert", "Master", "Kami"] as const;
 export type StyleRank = (typeof STYLE_RANKS)[number];
 export interface Style {
   name: string;
@@ -313,6 +313,8 @@ export interface TrackerState {
   beats: PlayedBeat[];
   /** Titles seen on the Quests line, by code. */
   questTitles: Record<string, string>;
+  /** What replies have said of prices on people since the ledger last had a word on them. */
+  priced: Array<{ text: string; day: number | null }>;
   /** Briefings of generated missions, by code. They outlast the ledger line that gave them. */
   briefs: Record<string, Brief>;
   /** The newest reply's combat panel, while a fight runs. */
@@ -346,8 +348,6 @@ export interface Settings extends Switches {
   injectDepth: number;
   /** With `inject`: also tell the model what is going on out of the player's sight. */
   world: boolean;
-  /** With `inject`: also tell the model how the player's powers look and what they made themselves. */
-  own: boolean;
   /** Put names to what is coming up. */
   spoilers: boolean;
   /** Show enemies' whole sheets instead of what the character has worked out. */
@@ -356,7 +356,7 @@ export interface Settings extends Switches {
   autosave: boolean;
 }
 export const DEFAULT_SETTINGS: Settings = {
-  inject: true, injectDepth: 1, world: true, own: true, spoilers: false, sheets: false, autosave: true, ...ALL_ON,
+  inject: true, injectDepth: 1, world: true, spoilers: false, sheets: false, autosave: true, ...ALL_ON,
 };
 
 export interface ManualEdit {

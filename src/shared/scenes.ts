@@ -2,13 +2,13 @@ import data from "../data/scenes.json";
 import { shortName } from "./cast";
 import type { LedgerRecord, PlayedBeat, TrackerState } from "./types";
 import { says, type Scene } from "./witness";
-import { arcName, chaptersOf, type Heard, type World, type WorldEvent } from "./world";
+import { arcName, arcOn, chaptersOf, type Heard, type World, type WorldEvent } from "./world";
 
 /**
  * The manga, chapter by chapter and scene by scene. The ledger says which
  * scenes ("beats") of the header's chapter are over. `renderScenes` tells the
  * narrator which one is on. The player finds the ones they were there for under
- * World events (`withScenes`), and how far the chapter is under Coming up
+ * Events (`withScenes`), and how far the chapter is under Coming up
  * (`chapterNow`).
  */
 
@@ -175,7 +175,7 @@ export function withScenes(events: Heard[], s: TrackerState): Heard[] {
       if (quest.latest && past(quest.latest, name) !== null) delete quest.latest;
       if (quest.kind !== "now" && past(quest.text, name) !== null) quest.text = "";
     } else if (!code) {
-      const own: Heard = { kind: "lived", day: b.day, title: name, text: note, tag: never ? "Never happened" : "" }, i = out.findIndex((x) => x.kind !== "now" && day(x) <= day(own));
+      const own: Heard = { kind: "lived", arc: arcOn(s, b.day), day: b.day, title: name, text: note, tag: never ? "Never happened" : "" }, i = out.findIndex((x) => x.kind !== "now" && day(x) <= day(own));
       out.splice(i < 0 ? out.length : i, 0, own);
     }
   }

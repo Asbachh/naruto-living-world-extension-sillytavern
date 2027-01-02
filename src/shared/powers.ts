@@ -164,10 +164,6 @@ export function facing(p: Powers): { right?: Eye; left?: Eye; brow?: Eye } {
 }
 /** The eyes to draw, each once. */
 export const shownEyes = (p: Powers): Eye[] => { const { brow, right, left } = facing(p); return [...new Set([brow, right, left].filter((e): e is Eye => !!e))]; };
-/* What a power's design is saved under. */
-export const eyesKey = (p: Powers) => `eyes:${shownEyes(p).map((e) => (e.kind === "own" ? e.name : e.mix?.join(" ") ?? e.kind)).sort().join("+")}`.slice(0, 120);
-export const beastKey = (b: Beast) => `beast:${b.name || b.tails}`.slice(0, 120);
-export const cloakKey = (b: Beast) => `cloak:${b.name || b.tails}`.slice(0, 120);
 
 export function powersOf(h: Header): Powers {
   const pool = (re: RegExp) => h.pools.find((p) => re.test(p.name)) ?? null;

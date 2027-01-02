@@ -5,6 +5,7 @@ import { effectiveStats } from "./conditions";
 import { sensesOf, sidesOf, studyOf, theirs, type Trait } from "./foes";
 import { jutsuKey } from "./parse";
 import { FAMILY_TEXT, PEOPLE_TEXT, TIES_TEXT } from "./people-info";
+import { isGone } from "./records";
 import { isLabel, someone, villageOf } from "./standins";
 import type { Acquaintance, Header, LedgerRecord, Rank, TrackerState } from "./types";
 import { bandOf, villageIn, type Village } from "./village";
@@ -272,9 +273,6 @@ export const TIES: Tie[] = [];
   }
 }
 
-const GONE = /\b(?:dead|died|killed|slain|deceased|executed)\b/i, NOT_GONE = /\b(?:not|never|nearly|almost|believed|presumed|thought|left for)\s+(?:be\s+)?(?:dead|died|killed|slain|deceased|executed)\b/i;
-/** Whether the ledger's line on somebody says they are dead. */
-export const isGone = (state: string) => GONE.test(state) && !NOT_GONE.test(state);
 /** Replies spent side by side before each of these comes up. A warm bond halves it. */
 const SMALL: Array<[number, number, string]> = [[2, 4, "Likes"], [4, 8, "Pastime"], [0, 12, "Birthday"], [3, 16, "Dislikes"], [1, 24, "Blood type"]];
 /** Beside someone this long, people know what each other can do. */

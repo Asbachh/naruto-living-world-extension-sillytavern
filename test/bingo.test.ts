@@ -151,6 +151,76 @@ describe("the ledger", () => {
   });
 });
 
+describe("a price the story names", () => {
+  const PRICED = "Kakashi slides the page over. \"That's the bounty Konoha put on you, Sora. 5,000,000 ryō.\"";
+  const you = (...ledger: string[]) => bingo(run(at({}, ledger))).you;
+  test("the AI is asked to enter it, whoever's it is and even if they never left the village", () => {
+    const s = run(at({}, [], PRICED)), note = bountyNote(s);
+    expect(note).toContain("That's the bounty Konoha put on you, Sora. 5,000,000 ryō.");
+    expect(note).toContain("On Sora Takahashi: Bounty: [amount] ryō (For: what for; By: who pays)");
+    expect(note).toContain("Bounty: [name]: [amount] ryō");
+    expect(bingo(s).pending).toBe(true);
+    expect(bountyNote(run(at({}, [], "Word is Orochimaru has put a bounty on Team 7, every one of them.")))).toContain("put a bounty on Team 7");
+    expect(bountyNote(run(at({}, [], "Sixty million ryō. The bounty is the biggest the station has ever paid.")))).toContain("Sixty million");
+    expect(bountyNote(run(at({}, [], PRICED), at({ day: 9 })))).toContain("5,000,000"); // a few replies late is still in time
+  });
+  test("and stops being asked once the ledger answers", () => {
+    const LINE = "Bingo Book Sora Takahashi: none → B-rank, 5,000,000 ryō (For: theft; By: Konohagakure)";
+    const same = run(at({}, [LINE], PRICED)), later = run(at({}, [], PRICED), at({ day: 4 }, [LINE])), again = run(at({}, [LINE]), at({ day: 4 }, [], PRICED)), not = run(at({}, [], PRICED), at({ day: 4 }, ["Bounty: none"]));
+    for (const s of [same, later, again, not]) expect([bountyNote(s).includes("named a price"), bingo(s).pending]).toEqual([false, false]);
+    expect(bingo(later).you).toMatchObject({ price: "5,000,000", rank: "B", by: "Konohagakure" });
+  });
+  test("\"Bounty: [amount] ryo\" is the player's own, and a new amount keeps the rest", () => {
+    for (const l of ["Bounty: 5,000,000 ryo", "Bounty: 5,000,000 ryō", "bounty: 5 million ryo", "Bounty: 5,000,000", "Bounty: 5 million", "Bounty: 5,000,000 ryo (Konoha)", "Bounty: 5,000,000 ryo.", "Bounty: none → 5,000,000 ryō"]) expect([l, bingo(run(at({}, [l]))).you?.price]).toEqual([l, "5,000,000"]);
+    const s = run(at({}, ["Bounty: B-rank, 5,000,000 ryō (For: theft; By: Konohagakure)"]), at({ day: 9 }, ["Bounty: 8,000,000 ryo"]));
+    expect(bingo(s).you).toMatchObject({ price: "8,000,000", rank: "B", by: "Konohagakure", crimes: "theft" });
+    expect(bingo(fold(msgs(`${RESUME}\n\n${buildSave(s)}`, at({ day: 10 }))).state).you).toMatchObject({ price: "8,000,000", rank: "B" });
+    expect(find(run(at({}, ["Bounty: Sakura Haruno: 2,000,000 ryō (By: Orochimaru)"])), "Sakura Haruno")).toMatchObject({ price: "2,000,000", by: "Orochimaru", shelf: "market" });
+  });
+  test("other talk of money or bounty hunters asks for nothing", () => {
+    for (const p of ["The mission pays 50,000 ryō.", "A bounty hunter drinks alone.", "Nature's bounty fills the market.", "Ramen is 80 ryō."]) expect([p, bountyNote(run(at({}, [], p)))]).toEqual([p, ""]);
+    expect(bountyNote(fold([{ id: "a", index: 0, isUser: true, text: START }, { id: "b", index: 1, isUser: false, text: at() }, { id: "c", index: 2, isUser: true, text: PRICED }], []).state)).toBe("");
+  });
+  test("the ledger's other ways of writing it count too", () => {
+    for (const l of ["Bounty on Sora Takahashi: none → 5,000,000 ryō (Konoha)", "Bounty placed on Sora Takahashi: 5,000,000 ryō (By: Konoha)", "Sora Takahashi bounty: 5,000,000 ryō (Konoha)", "Bounty: 5,000,000 ryō on Sora Takahashi (Konoha)", "Bounty: none → 5,000,000 ryō (Konoha)",
+      "Bingo Book entry: Sora Takahashi — 5,000,000 ryō (Konoha)", "Konoha bounty on Sora: 5,000,000 ryō", "Bingo Book (Konoha): Sora Takahashi, 5 million ryō", "Bingo Book: Sora Takahashi, 5,000,000 ryō (Konoha)"]) expect([l, you(l)?.price, you(l)?.by, you(l)?.crimes]).toEqual([l, "5,000,000", "Konoha", ""]);
+    expect(you("Sakura Haruno bounty: 5,000,000 ryō (Konoha)")).toBeNull();
+  });
+  test("a price no village pays goes with the black market's", () => {
+    const s = run(at({}, ["Bingo Book Naruto Uzumaki: none → 3,000,000 ryō (For: crossing him; By: Orochimaru)", "Bingo Book Sakura Haruno: none → C-rank, 1,000,000 ryō (By: the underground)", "Bingo Book Kenta Aoba: none → C-rank, 90,000 ryō (By: Sunagakure)"]));
+    expect(names(s, "market")).toEqual(["Sakura Haruno", "Naruto Uzumaki"]);
+    expect(find(s, "Kenta Aoba")).toMatchObject({ shelf: "wanted" });
+  });
+});
+
+describe("people who should be out of it", () => {
+  const BRIDGE = "Zabuza Momochi, Haku on the bridge", LATER = { day: 960, arc: "NS-ARC-08", ch: "283" };
+  const after = (...first: Array<[W, string[]?]>) => run(...first.map(([o, l]) => at({ day: 12, ch: "31", scene: BRIDGE, ...o }, l)), at({ day: 40, arc: "NS-ARC-02", ch: "45" }), at(LATER));
+  const shelf = (s: S) => find(s, "Zabuza Momochi")!.shelf;
+  test("a story quest nobody closed is over once the story is past it", () => {
+    for (const l of ["#7101110: dormant → OPEN (the bridge)", "#7101110: OPEN → ADVANCED (Haku falls)"]) expect([l, shelf(after([{}, [l]]))]).toEqual([l, "off"]);
+  });
+  test("talk of someone isn't meeting them", () => {
+    expect(shelf(after([{}], [{ day: 30, arc: "NS-ARC-02", ch: "40", scene: "Tazuna, talk of Zabuza Momochi" }]))).toBe("off");
+  });
+  test("a death counts however the ledger puts it", () => {
+    for (const l of ["Zabuza Momochi: alive → dead (Gatō's men)", "Zabuza Momochi died on the bridge", "Death: Zabuza Momochi (Gatō's men)", "#9101104 active (Haku spared, Zabuza dead)", "#7101110: OPEN → DIVERGED (Haku lives, Zabuza dead)"])
+      expect([l, shelf(after([{}, ["#9101104 active", l]]))]).toEqual([l, "off"]);
+    for (const l of ["Zabuza Momochi: wary → impressed (the bridge)", "#9101104 active (Haku spared)", "Kakashi killed the mist", "#7101110: OPEN → DIVERGED (Gatō wants Zabuza dead)"]) expect([l, shelf(after([{}, ["#9101104 active", l]]))]).toEqual([l, "wanted"]);
+  });
+  test("if the story left the books there, the AI is asked what became of them", () => {
+    const open = after([{}, ["#9101104 active (Haku spared)"]]);
+    expect(bountyNote(open)).toContain("STILL IN THE BINGO BOOK: Zabuza Momochi");
+    const told = (l: string) => run(at({ day: 12, ch: "31", scene: BRIDGE }, ["#9101104 active (Haku spared)"]), at({ day: 40, arc: "NS-ARC-02", ch: "45" }), at(LATER, [l]));
+    const dead = told("Bingo Book Zabuza Momochi: struck off (dead, by Gatō's men on the bridge)"), alive = told("Bingo Book Zabuza Momochi: still listed (alive, last seen in the Land of Waves)");
+    expect([shelf(dead), bountyNote(dead)]).toEqual(["off", ""]);
+    expect([shelf(alive), bountyNote(alive)]).toEqual(["wanted", ""]);
+    expect(find(alive, "Zabuza Momochi")!.crimes).toMatch(/Mizukage/);
+    expect(bountyNote(after([{}]))).toBe(""); // as written, so there's nothing to ask
+    expect(bountyNote(after([{}, ["#9101104 active", "NPC Zabuza Momochi: alive → dead (the bridge)"]]))).toBe("");
+  });
+});
+
 describe("the player's own page", () => {
   const rogue = (day: number, ledger: string[] = []) => at({ day, rank: ROGUE }, ledger);
   const LINE = "Bingo Book Sora Takahashi: none → C-rank, 800,000 ryō (For: deserting, and a fire they didn't start; By: Konohagakure)";
@@ -173,6 +243,13 @@ describe("the player's own page", () => {
     expect(bingo(not)).toMatchObject({ you: null, unlisted: "nobody has noticed they're gone" });
     expect(bountyNote(not)).not.toContain("none →");
   });
+  test("a rogue with a group of their own is an outlaw too, and someone independent isn't", () => {
+    const own = (ally: string) => run(at().replace("Konoha Genin, Team 7 reserve — Allegiance: Konohagakure", `missing-nin — Allegiance: ${ally}`).replace("missing-nin — Allegiance: independent", "bounty hunter — Allegiance: independent"));
+    const crows = own("rogue, the Ash Crows (leader)");
+    expect(bingo(crows)).toMatchObject({ outlaw: true, reader: "office", home: "leaf" });
+    expect(bountyNote(crows)).toContain("Sora Takahashi lives outside Konohagakure");
+    expect(bountyNote(own("independent, the Ash Crows"))).toBe("");
+  });
   test("a save keeps it, and other people's", () => {
     const s = run(rogue(3, [LINE, "Bingo Book Rei Kurogane: none → B-rank, 2 million ryō (For: arson; By: Sunagakure)"])), save = buildSave(s)!;
     const back = fold([{ id: "a", index: 0, isUser: true, text: `${RESUME}\n${save}` }]).state;
@@ -183,17 +260,22 @@ describe("the player's own page", () => {
 });
 
 describe("the page", () => {
-  const ui = (o = {}) => ({ tab: "people", person: null, book: "wanted", poster: null, village: "", filter: "", open: {}, ...o }) as any;
-  const html = (s: S, o = {}, sheets = false) => {
+  const ui = (o = {}) => ({ tab: "people", person: null, sec: {}, from: null, poster: null, village: "", filter: "", open: {}, ...o }) as any;
+  const html = (s: S, o = {}, sheets = false, at = "wanted") => {
     const book = databookOf(s, knownOf(s), { sheets });
-    return renderBook({ view: buildView(s), known: knownOf(s), book, fates: {}, bingo: bingoOf(s, book, { sheets }), settings: { ...DEFAULT_SETTINGS, sheets }, looks: {}, crafts: [] } as any, ui(o), "");
+    return renderBook({ view: buildView(s), known: knownOf(s), book, fates: {}, bingo: bingoOf(s, book, { sheets }), settings: { ...DEFAULT_SETTINGS, sheets }, } as any, ui(o), at, "");
   };
-  test("switches between the two books", () => {
+  test("says when a price the story named is still on its way", () => {
+    const named = at({}, [], "There's a bounty of 5,000,000 ryō on you now.");
+    expect(html(run(named))).toContain("The story has named a price that isn't in the book yet.");
+    expect(html(run(named, at({ day: 4 }, ["Bounty: 5,000,000 ryo"])))).not.toContain("isn't in the book yet");
+  });
+  test("the book and the databook are two sections, and a page says where Back goes", () => {
     const s = run(at());
-    expect(html(s)).toContain('data-book="wanted" aria-pressed="true"');
+    expect(html(s)).toContain("nlw-bb");
     expect(html(s)).toContain("Itachi Uchiha");
-    expect(html(s, { book: "people" })).toContain('data-book="people" aria-pressed="true"');
-    expect(html(s, { person: "Itachi Uchiha" })).toContain("‹ Bingo Book");
+    expect(html(s, {}, false, "people")).not.toContain("nlw-bb");
+    expect(html(s, { person: "Itachi Uchiha", from: { tab: "people", sec: "wanted" } })).toContain("‹ Bingo Book");
   });
   test("crosses out the dead and says when there is no price", () => {
     const s = run(at(LATE)), page = html(s);

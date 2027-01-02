@@ -1,4 +1,4 @@
-import type { StateMsg } from "./view";
+import type { StateMsg } from "./ui";
 import { homeOf, samePerson, shortName, toneOf, type Person } from "../shared/cast";
 import { isOn } from "../shared/features";
 import { inText } from "../shared/standins";
@@ -17,7 +17,7 @@ const band = (p: Pick<Person, "village">): Band => ({ village: p.village, struck
 const why = (r: LedgerRecord) => [cap(r.cause), r.cause.includes(r.day) ? "" : r.day].filter(Boolean).join(" · ");
 
 export interface Scene { you: string; mine: Band | null; phase: Phase; fighting: boolean; worn: string[]; people: Person[]; stand: (name: string) => string | null }
-const sitter = (p: Person, s: Scene) => ({ name: p.name, band: band(p), worn: p.worn, stand: s.stand(p.name), unnamed: p.unnamed });
+export const sitter = (p: Person, s: Scene) => ({ name: p.name, band: band(p), worn: p.worn, stand: s.stand(p.name), unnamed: p.unnamed });
 const called = (p: Person) => (p.unnamed ? inText(p.name) : p.name);
 
 function card(p: Person, open: boolean, s: Scene): string {

@@ -3,7 +3,6 @@ import { fold } from "../src/shared/engine";
 import { forgeCards, sheetOf } from "../src/shared/parse";
 import { buildSave, RESUME } from "../src/shared/save";
 import type { ManualEdit } from "../src/shared/types";
-import { buildView } from "../src/shared/engine";
 import { header, msgs, reply, START } from "./fixtures";
 
 const run = (texts: string[], edits: ManualEdit[] = []) => fold(msgs(...texts), edits).state;
@@ -31,6 +30,12 @@ describe("what the card's save says beyond the header", () => {
     expect(sheet(save)).toBe(FULL);
     expect(save.match(/^AS OF Day 3, April 6, 09:10 Morning/gm)).toHaveLength(1);
     for (const once of ["### WORLD STATE ###", "Sheet beyond the header", "Haku lives", "<shinobi>", "===END_SAVE==="]) expect(save.split(once)).toHaveLength(2);
+  });
+  test("a style that reached Kami", () => {
+    const top = FULL.replace("Wind Adept 1/5", "Wind Master 5/5"), kami = FULL.replace("Wind Adept 1/5", "Wind Kami 5/5");
+    const now = reply({ day: 5 }).replace("Wind Adept 1/5", "Wind Kami 5/5");
+    expect(sheet(after(top, now))).toBe(kami);
+    expect(sheet(after(kami, now))).toBe(kami);
   });
   test("only what the chat changed is updated", () => {
     const next = reply({ day: 5 }, ["Jutsu: Gale Fang Studying 1/3 → Studying 2/3", "Contract: Toads Recognised → Trusted (the feast)"]).replace("Wind Adept 1/5", "Wind Skilled 0/5");
@@ -62,7 +67,7 @@ describe("what the card's save says beyond the header", () => {
       for (const x of rows) expect(save).toContain(x);
       expect(save).toContain("- Location states: [Great Naruto Bridge");
       expect(s.jutsu.find((j) => j.name === "Gale Fang")).toMatchObject({ stage: "Studying", study: { done: 1, need: 3 }, from: "self, Day 3", seals: "Dog, Bird" });
-      expect(buildView(s).contracts.map((c) => [c.name, c.standing, c.met, c.owed])).toEqual([["Toads", "Recognised", ["Gamakichi"], "owes Gamabunta sake"]]);
+      expect(s.records.filter((r) => r.kind === "contract").map((c) => [c.id, c.state, c.met, c.owed])).toEqual([["Toads", "Recognised", ["Gamakichi"], "owes Gamabunta sake"]]);
     }
     const bold = buildSave(run([START, reply(), "SAVE", card(FULL, header(), "- **Sheet beyond the header:**"), "go", reply({ day: 5 })]))!;
     expect(bold.split(/Sheet beyond the header/)).toHaveLength(2);

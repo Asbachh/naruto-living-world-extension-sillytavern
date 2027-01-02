@@ -4,11 +4,10 @@ import { beastNamed } from "../shared/powers";
 import { standIn, STANDINS } from "../shared/standins";
 import type { Header } from "../shared/types";
 import { villageName, type Band } from "../shared/village";
-import { beastArt } from "./beasts";
 import { nationStyle, plateMark } from "./crest";
 import { path } from "./draw";
 import { esc } from "./html";
-import { address, portraits } from "./shelf";
+import { address, personal, portraits } from "./shelf";
 
 /** How old people are in the story now. */
 export type Phase = "Young" | "Part I" | "Shippuden" | "Adult";
@@ -82,12 +81,10 @@ const shadow = (b: Band | null) => `<svg viewBox="0 0 100 118" preserveAspectRat
   ${path("M50 25C68 25 74 38 73 56 72 74 63 85 50 85 37 85 28 74 27 56 26 38 32 25 50 25z", "#0c0705")}${path("M29 90Q50 101 71 90", "none", ` stroke="#3a281e" stroke-width="2"`)}
   ${path("M18 41Q50 29 82 41L83 55Q50 43 17 55z", "#26304a")}${b?.village ? path("M30 34Q50 28 70 34V51Q50 45 30 51z", "#d5dadd", ` stroke="#5a6268" stroke-width="1.500"`) + plateMark(b, 50, 39.500, 14, "#23292d") : ""}</g></svg>`;
 
-export interface Sitter { name: string; band: Band | null; worn: string[]; /** Their background face, if they have one. */ stand?: string | null; unnamed?: boolean }
-/** A tailed beast's own head, close up. */
-const beastHead = (n: number) => beastArt(n, { now: 1, max: 1 }).replace(/viewBox="[^"]*"/, `viewBox="${n === 7 ? "80 18 180 160" : "95 36 150 150"}" preserveAspectRatio="xMidYMid slice"`);
-/** Someone's picture; else, for a tailed beast, its drawing; else a background face; else a ninja in shadow; else, for people with a name and no headband, their initial. */
-export function face({ name, band, worn, stand, unnamed }: Sitter, phase: Phase, cls = ""): string {
-  const own = picture(name, phase, worn), pick = own ?? stand, src = pick && address(pick), tails = src ? 0 : beastNamed(name);
-  const inside = src ? `<img src="${esc(src)}" alt="" draggable="false"${src === pick ? "" : ` data-portrait="${esc(pick!)}"`}>` : tails ? beastHead(tails) : band?.village || unnamed ? shadow(band) : `<i>${esc([...name][0] ?? "")}</i>`;
+export interface Sitter { name: string; band: Band | null; worn: string[]; /** The picture on their persona, for the player's own character. */ persona?: string | null; /** Their background face, if they have one. */ stand?: string | null; unnamed?: boolean }
+/** The picture on their persona; else theirs in the portraits; else a background face; else a ninja in shadow; else, for people with a name and no headband, their initial. */
+export function face({ name, band, worn, persona, stand, unnamed }: Sitter, phase: Phase, cls = ""): string {
+  const mine = personal(persona ?? null), own = mine ?? picture(name, phase, worn), pick = own ?? stand, src = pick && address(pick);
+  const inside = src ? `<img src="${esc(src)}" alt="" draggable="false"${mine ? ` data-persona="${esc(mine)}"` : src === pick ? "" : ` data-portrait="${esc(pick!)}"`}>` : band?.village || unnamed ? shadow(band) : `<i>${esc([...name][0] ?? "")}</i>`;
   return `<span class="nlw-face ${cls}${src && !own ? " stand" : ""}${band?.village ? "" : " plain"}"${nationStyle(band)} title="${esc([name, band?.village && villageName(band.village), src && !own && "background face"].filter(Boolean).join(", "))}">${inside}</span>`;
 }

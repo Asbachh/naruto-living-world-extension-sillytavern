@@ -39,7 +39,7 @@ export function villageIn(text: string): Village | null {
 }
 
 export interface Band {
-  /** Null when the header names no village: the plate stays blank. */
+  /** Null when the header names no village: the plate stays blank, or shows only the scratch. */
   village: Village | null;
   /** A missing-nin's own scratch through the mark. */
   struck: boolean;
@@ -54,13 +54,14 @@ const NIN = /\b(?:genin|ch[uū]nin|j[oō]nin|anbu|root|sannin|shinobi|kunoichi|\
 /** The forehead protector the Identity line describes, or null for someone who wouldn't wear one. */
 export function bandOf(h: Header): Band | null {
   // Name | Age | Origin | Rank and post
-  const post = h.identity.split(/ — /)[0]!.split("|").slice(3).join("|");
+  const [, , origin = "", ...rest] = h.identity.split(/ — /)[0]!.split("|"), post = rest.join("|"), outlaw = [DESERTER, OUTLAWS].some((re) => re.test(`${post} ${h.allegiance}`));
   if (BARE.test(post) && !NIN.test(post)) return null;
   const sworn = villageIn(h.allegiance), served = villageIn(post);
   // Someone who left one village and serves another wears the new one's mark.
   if (sworn && served && sworn !== served && !DESERTER.test(h.allegiance)) return { village: sworn, struck: false };
-  const village = sworn ?? served;
-  return { village, struck: !!village && (DESERTER.test(`${post} ${h.allegiance}`) || OUTLAWS.test(`${post} ${h.allegiance}`) || left(h.allegiance, village)) };
+  // "rogue, the Ash Crows (leader)" leaves out the village they walked away from: it's the one they came from.
+  const village = sworn ?? served ?? (outlaw ? villageIn(origin) : null);
+  return { village, struck: outlaw || (!!village && left(h.allegiance, village)) };
 }
 /** "formerly Konohagakure", "Konohagakure (former)". */
 function left(text: string, v: Village): boolean {

@@ -49,7 +49,13 @@ export function lastSave(text: string): string | null {
   // A template or example block has no filled-in header, so it isn't a save.
   return blocks(text, SAVE, SAVE_END).map((b) => b.all).reverse().find((s) => parseHeader(s)) ?? null;
 }
-export const isNarutoText = (text: string) => /NARUTO_CAMPAIGN_SAVE|Naruto_Start_(?:Handler|Continuer)/i.test(text);
+/**
+ * What only the Naruto card's chats hold: its commands, its save, or one of its arc tokens, even a broken one.
+ * The header alone doesn't tell, since other living-world cards print the same one.
+ */
+export const isNarutoText = (text: string) => /NARUTO_CAMPAIGN_SAVE|Naruto_(?:Start_|Character_Creator|Historical_Bridge)|LW_CURRENT[^\r\n]*\bNS-[A-Z]/i.test(text);
+/** The card's name, whatever its version or edition. A renamed card is still known by its text. */
+export const isNarutoCard = (name: unknown) => typeof name === "string" && /\bnaruto\b.*\bliving world\b/i.test(name);
 export const stripFooters = (text: string) => (/<shinobi>/i.test(text) ? text.replace(FOOTER, "").trimEnd() : text);
 export const footerLines = (text: string) =>
   [...text.matchAll(FOOTER)].flatMap((m) => m[1]!.split(/\r?\n/)).map((l) => l.replace(/^[\s\-•*]+(?=[A-Za-z])/, "").trim()).filter(Boolean);

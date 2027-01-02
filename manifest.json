@@ -1,12 +1,12 @@
 {
-  "display_name": "Naruto Living World",
+  "display_name": "Shinobi Chronicle",
   "loading_order": 90,
   "requires": [],
   "optional": [],
   "js": "index.js",
   "css": "",
   "author": "Asbachh",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "homePage": "https://github.com/Asbachh/naruto-living-world-extension-sillytavern",
   "auto_update": false,
   "generate_interceptor": "narutoLivingWorldInterceptor"

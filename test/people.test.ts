@@ -140,7 +140,7 @@ describe("what the character has picked up", () => {
     const s = run(at({ party: "Kakashi Hatake", scene: "Kakashi Hatake, Rin Takahashi at the posts" }, ["R [Kakashi]→[Sora]: wary → trusts <them> (the bell test, Day 3)"]));
     for (const o of [{}, { sheets: true, spoilers: true }] as Array<{ sheets?: boolean; spoilers?: boolean }>) {
       const b = book(s, o), names = new Set(b.pages.map((p) => p.name)), msg = { view: buildView(s), book: b, fates: fatesOf(s, b, o), settings: DEFAULT_SETTINGS } as never;
-      const draw = (person: string | null, village = "") => renderBook(msg, { person, village, filter: "" } as never, "");
+      const draw = (person: string | null, village = "") => renderBook(msg, { person, village, filter: "", from: null } as never, "people", "");
       const links = (html: string) => [...html.matchAll(/data-act="page"[^>]*data-name="([^"]*)"/g)].map((m) => m[1]!);
       expect(links(draw(null)).sort()).toEqual([...names].sort());
       for (const n of names) {

@@ -1,4 +1,4 @@
-import type { LlmMessage } from "../st/host";
+import type { LlmMessageDTO } from "lumiverse-spindle-types";
 import type { JutsuView, TrackerView } from "./engine";
 import { bountyNote } from "./bingo";
 import { isOn } from "./features";
@@ -72,20 +72,20 @@ export function renderTracker(v: TrackerView, settings: Settings = DEFAULT_SETTI
   }
   const bounty = isOn(settings, "bingo") ? bountyNote(state) : "";
   if (bounty) out.push(bounty);
-  if (h && state.headerTurn < state.turn) out.push("The last reply printed no header. Unless it was out of character, restore this one, updated:", h.raw);
+  if (h && state.headerTurn < state.turn) out.push("The last reply printed no header. Every reply carries one, out-of-character answers too. Restore this one, updated:", h.raw);
   if (h && token) out.push(`The last header's LW_CURRENT line can't be read, and the card finds the arc's pages by it. Until the arc changes, print exactly: LW_CURRENT: ${token}`);
   return out.join("\n");
 }
 
-function strip(content: LlmMessage["content"]): LlmMessage["content"] {
+function strip(content: LlmMessageDTO["content"]): LlmMessageDTO["content"] {
   if (typeof content === "string") return stripFooters(content);
   return content.map((p) => ("text" in p && typeof p.text === "string" ? { ...p, text: stripFooters(p.text) } : p));
 }
 
 /** Drop the extension's own block from pasted saves; the tracker block says the same thing. */
-export const stripHistory = (messages: LlmMessage[]) => messages.map((m) => (m.__isChatHistory ? { ...m, content: strip(m.content) } : m));
+export const stripHistory = (messages: LlmMessageDTO[]) => messages.map((m) => (m.__isChatHistory ? { ...m, content: strip(m.content) } : m));
 
-export function inject(messages: LlmMessage[], text: string, depth: number): { messages: LlmMessage[]; index: number } {
+export function inject(messages: LlmMessageDTO[], text: string, depth: number): { messages: LlmMessageDTO[]; index: number } {
   const history = messages.flatMap((m, i) => (m.__isChatHistory ? [i] : []));
   const d = Math.max(0, Math.min(depth, history.length));
   const index = !history.length ? Math.max(0, messages.length - 1) : d === 0 ? history.at(-1)! + 1 : history[history.length - d]!;

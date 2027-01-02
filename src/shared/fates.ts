@@ -1,6 +1,7 @@
 import { partyOf, samePerson, shortName } from "./cast";
 import { theirs } from "./foes";
-import { around, ENTRIES, entryOf, holds, isGone, namedIn, now, type Databook, type Entry, type Page, type Part } from "./people";
+import { around, ENTRIES, entryOf, holds, namedIn, now, type Databook, type Entry, type Page, type Part } from "./people";
+import { isGone } from "./records";
 import { openRipples } from "./ripples";
 import { factsOf } from "./roads";
 import { isLabel } from "./standins";

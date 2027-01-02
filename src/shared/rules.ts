@@ -65,8 +65,15 @@ export function rankGap(j: Jutsu, h: Header | null): number {
   if (!h || !j.rank || isShadowClone(j)) return 0;
   const style = styleFor(j, h.styles);
   if (!style) return 0;
-  // Novice covers E to D, Adept C, Skilled B, Expert A, Master S.
+  // Novice covers E to D, Adept C, Skilled B, Expert A, Master and Kami S.
   return Math.max(0, RANKS.indexOf(j.rank) - STYLE_RANKS.indexOf(style.rank));
+}
+
+/** The style stands two ranks or more above the technique, so its seals come a step faster. Novice covers E and D alike. */
+export function farAbove(j: Partial<Pick<Jutsu, "name" | "nature" | "kind" | "rank">>, h: Header | null): boolean {
+  if (!h || !j.rank) return false;
+  const style = styleFor({ name: j.name ?? "", nature: j.nature ?? "", kind: j.kind ?? "" }, h.styles);
+  return !!style && STYLE_RANKS.indexOf(style.rank) - Math.max(1, RANKS.indexOf(j.rank)) >= 2;
 }
 
 const product = (f: Factor[]) => Math.min(CAP, f.reduce((n, x) => n * x.x, 1));

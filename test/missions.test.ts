@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mission } from "../src/frontend/view";
+import { mission } from "../src/frontend/records";
 import { buildView, fold } from "../src/shared/engine";
 import { renderTracker } from "../src/shared/prompt";
 import { briefOf, saveRecords } from "../src/shared/records";
@@ -27,7 +27,7 @@ describe("a mission's briefing", () => {
   test("it outlasts later updates", () => {
     const s = run(on({ day: 5 }, [FULL]), on({ day: 7 }, ["#8000004: ACCEPTED → ACTIVE (bandits driven off at the ford)"]));
     expect(s.briefs["#8000004"]).toMatchObject({ client: "Kenta (a salt merchant)", due: "Day 12", pay: "30,000 ryo", full: true });
-    expect(card(s)).toBe("Escort the Salt Merchant Active Bring Kenta and his cart to Wave, since bandits took the last two Client Kenta (a salt merchant) Where Konoha → Land of Waves, by the coast road Due Day 12 (5 days left) Pay 30,000 ryo Squad Team 7 Latest Bandits driven off at the ford C-rank · #8000004 · Day 7");
+    expect(card(s)).toBe("C Escort the Salt Merchant C-rank mission · Day 7 Active Bring Kenta and his cart to Wave, since bandits took the last two Client Kenta (a salt merchant) Where Konoha → Land of Waves, by the coast road Due Day 12 (5 days left) Pay 30,000 ryo Squad Team 7 Latest Bandits driven off at the ford");
     expect(note(s)).toContain("#8000004 Escort the Salt Merchant (C-rank mission): ACTIVE (bandits driven off at the ford) [Task: Bring Kenta");
     expect(note(s)).not.toContain("MISSION DETAILS MISSING");
   });
@@ -37,14 +37,14 @@ describe("a mission's briefing", () => {
   });
   test("the card's short form is shown, and the rest is asked for", () => {
     const s = run(on({ day: 5 }, ["#8000004 ACCEPTED (salt merchant, reach Wave)"]));
-    expect(card(s)).toBe("Escort the Salt Merchant Accepted Salt merchant, reach Wave C-rank · #8000004 · Day 5");
+    expect(card(s)).toBe("C Escort the Salt Merchant C-rank mission · Day 5 Accepted Salt merchant, reach Wave");
     expect(note(s)).toContain("MISSION DETAILS MISSING");
     expect(note(s)).toContain("#8000004: ACCEPTED (Task: ");
   });
   test("a mission that is only on the header says it has no description yet", () => {
     const s = run(on({ day: 5 }));
     expect(card(s)).toContain("No description yet. The AI is asked for one in its next reply.");
-    expect(card(s, false)).toContain("No description yet. C-rank");
+    expect(card(s, false)).toEndWith("No description yet.");
     expect(note(s)).toContain("no proper description of #8000004 Escort the Salt Merchant");
   });
   test("nothing is asked without an open mission, or for a story quest", () => {

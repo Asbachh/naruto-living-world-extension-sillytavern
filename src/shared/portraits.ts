@@ -1,6 +1,6 @@
 /**
- * What the player's own pictures are called in here. In SillyTavern they are in the image folder naruto-portraits, and
- * those of stand-ins in naruto-portraits-stand-ins (src/st/storage.ts), which count as "portraits/…" and "portraits/stand-ins/…".
+ * The folder at the top of the repository that holds portraits. On install and update Lumiverse copies it into the
+ * extension's storage (`storage_seed_files` in spindle.json), which is how the backend can tell what is in it.
  */
 export const FOLDER = "portraits";
 const PICTURE = /\.(png|jpe?g|webp|avif)$/i;

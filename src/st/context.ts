@@ -1,7 +1,7 @@
 import type { StMessage } from "./messages";
 
 /** The parts of `SillyTavern.getContext()` this extension uses. Ask for it anew each time: some of them are replaced when the chat changes. */
-export interface StCharacter { name: string; avatar: string; first_mes?: string; data?: { extensions?: { world?: string; regex_scripts?: unknown[] }; character_book?: { name?: string; entries?: unknown[] }; first_mes?: string } }
+export interface StCharacter { name: string; avatar: string; first_mes?: string; alternate_greetings?: string[]; data?: { extensions?: { world?: string; regex_scripts?: unknown[] }; character_book?: { name?: string; entries?: unknown[] }; first_mes?: string; alternate_greetings?: string[] } }
 export interface StContext {
   chat: StMessage[]; chatMetadata: Record<string, unknown>; chatId?: string; groupId?: string | null; characterId?: string | number; characters: StCharacter[]; mainApi: string;
   extensionSettings: Record<string, any>; extensionPrompts: Record<string, unknown>;

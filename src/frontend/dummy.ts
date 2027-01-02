@@ -1,6 +1,4 @@
-import { n1 } from "./draw";
-
-/** The plain body figure, drawn on a sheet 120 wide and facing the viewer. The Status page marks wounds on it, and a jinchūriki wears every stage over it. Arm and leg are the ones on the right of the picture. */
+/** The plain body figure, drawn on a sheet 120 wide and facing the viewer. The Status page marks wounds on it. Arm and leg are the ones on the right of the picture. */
 export const BODY = {
   neck: "M54 33h12v11H54z",
   head: "M60 5c9 0 13 7 13 15S68 38 60 38 47 28 47 20 51 5 60 5z",
@@ -11,9 +9,3 @@ export const BODY = {
   folds: "M60 52v24M50 74q10 5 20 0M46 103q14 4 28 0",
   plate: "M50.6 10.8q9.4-2.4 18.8 0v7.8q-9.4-2.4-18.8 0z",
 } as const;
-
-/** The same line on the large sheet the stages are painted on: x 0 is the middle, the head starts at y 0 and the feet end at 836. */
-export const large = (d: string): string => d.replace(/([a-z])([^a-z]*)/gi, (_, c: string, rest: string) => {
-  const low = c.toLowerCase(), fixed = c !== low;
-  return c + (rest.match(/-?(?:\d*\.\d+|\d+)/g) ?? []).map((n, i) => { const across = low === "h" || (low !== "v" && i % 2 === 0); return n1(Number(n) * 4 - (fixed ? (across ? 240 : 20) : 0)); }).join(" ");
-});

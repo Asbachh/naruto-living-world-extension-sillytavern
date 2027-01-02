@@ -129,8 +129,8 @@ function seenIn(scene: string, known: string[]): Seen[] {
     // The "Aoba" in "Mika Aoba" is her family name, not Aoba Yamashiro.
     const inOther = (i: number) => out.some((o) => { const s = text.lastIndexOf(o.name, i); return s >= 0 && i < s + o.name.length && !samePerson(o.name, n); });
     const m = [...text.matchAll(new RegExp(`(?<![\\p{L}-])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}]|['’]s\\b)`, "gu"))].find((x) => !inOther(x.index));
-    // "waiting for Sasuke" doesn't put Sasuke here.
-    if (m && !/\b(?:for|without|about|missing|absent|toward|towards|from|than|like|where|whether|if|find|until|before)\s+$/i.test(text.slice(0, m.index))) add(n, m.index);
+    // "waiting for Sasuke" or "talk of Sasuke" doesn't put Sasuke here.
+    if (m && !/\b(?:for|without|about|missing|absent|toward|towards|from|than|like|where|whether|if|find|until|before|(?:talk|news|word|rumou?rs?|tales?|stor(?:y|ies)|memor(?:y|ies)|thoughts?|dreams?|nightmares?|visions?|mention|death|body|corpse|grave|ghost) of)\s+$/i.test(text.slice(0, m.index))) add(n, m.index);
   }
   return out.sort((a, b) => a.at - b.at);
 }

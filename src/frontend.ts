@@ -1,37 +1,33 @@
-import type { WindowHost } from "./st/host";
+import type { SpindleFrontendContext } from "lumiverse-spindle-types";
 import { clashFrom, clashOf, type Clash } from "./frontend/clash";
 import { STYLES } from "./frontend/styles";
-import { artOn, hasEyes, lookKey, sameAsBoth, setArt, setEye, setField } from "./frontend/lookform";
-import { addSeal, craftForm, craftKey, EXAMPLES, fitDraft, renderFit, setCraft, toggleNature } from "./frontend/maker";
-import { craftPowers, irisUnder } from "./frontend/powers";
-import { fillShelf, openShelf, receive, refuse } from "./frontend/shelf";
-import { tallOf } from "./frontend/sketch";
-import { openStudio } from "./frontend/studio";
+import { fillShelf, hide, openShelf, receive, refuse } from "./frontend/shelf";
 import { applyView, AT_HOME, clampView, frameOf, freePictures, goBack, goInside, goTo, searchResults, settle, viewOf, withView, type MapUi } from "./frontend/map";
-import { bearerOf, editedCards, foundOptions, leaveOff, mapOf, render, renderEmpty, renderFoot, renderHud, renderPill, renderTabs, urgentCount, SIZES, SORTS, TABS, tabsOn, type Size, type StateMsg, type Tab, type Ui } from "./frontend/view";
+import { empty } from "./frontend/parts";
+import { leaveOff, renderSections, renderTabs, sectionOf, tabsOn } from "./frontend/sections";
+import { foundOptions } from "./frontend/tabs/jutsu";
+import { SIZES, SORTS, TABS, type Size, type StateMsg, type Tab, type Ui } from "./frontend/ui";
+import { mapOf, render, renderFoot, renderHud, renderPill } from "./frontend/view";
 import type { CatalogEntry } from "./shared/catalog";
 import { natureOf } from "./shared/clash";
-import { craftLook, craftSay, type CraftKind } from "./shared/crafts";
-import { autoWords } from "./shared/describe";
 import { ALL_ON } from "./shared/features";
-import { cleanLook, type Side } from "./shared/looks";
 import type { Layer } from "./shared/places";
-import { powersOf } from "./shared/powers";
+import { isNarutoCard } from "./shared/parse";
 import type { BackendToFrontend, FrontendToBackend } from "./shared/protocol";
 import { STATS, type Region, type Settings } from "./shared/types";
 
-const UI_KEY = "naruto_living_world.ui.v1";
+const UI_KEY = "shinobi_chronicle.ui.v1";
 const OPEN: Record<Size, { width: number; height: number }> = { small: { width: 350, height: 520 }, medium: { width: 420, height: 660 }, large: { width: 540, height: 860 } };
 const PILL = { width: 260, height: 42 };
 
-interface Prefs { collapsed: boolean; tab: Tab; /** The tabs last shown, for the moment before the settings arrive. */ tabs?: Tab[]; size: Size; sort: Ui["sort"]; open: Record<string, boolean>; x?: number; y?: number }
+interface Prefs { collapsed: boolean; tab: Tab; /** The tabs last shown, for the moment before the settings arrive. */ tabs?: Tab[]; size: Size; sort: Ui["sort"]; open: Record<string, boolean>; sec: Ui["sec"]; x?: number; y?: number }
 
 function loadPrefs(): Prefs {
   try {
     const p = JSON.parse(localStorage.getItem(UI_KEY) ?? "{}") as Partial<Prefs>;
-    return { collapsed: !!p.collapsed, tab: TABS.includes(p.tab as Tab) ? (p.tab as Tab) : "status", size: SIZES.find((s) => s === p.size) ?? "medium", sort: SORTS.find((s) => s === p.sort) ?? "Rank", open: p.open && typeof p.open === "object" ? p.open : {}, tabs: Array.isArray(p.tabs) && p.tabs.includes("saves") ? TABS.filter((t) => p.tabs!.includes(t)) : undefined, x: p.x, y: p.y };
+    return { collapsed: !!p.collapsed, tab: TABS.includes(p.tab as Tab) ? (p.tab as Tab) : "status", size: SIZES.find((s) => s === p.size) ?? "medium", sort: SORTS.find((s) => s === p.sort) ?? "Rank", open: p.open && typeof p.open === "object" ? p.open : {}, sec: p.sec && typeof p.sec === "object" ? p.sec : {}, tabs: Array.isArray(p.tabs) && p.tabs.includes("settings") ? TABS.filter((t) => p.tabs!.includes(t)) : undefined, x: p.x, y: p.y };
   } catch {
-    return { collapsed: false, tab: "status", size: "medium", sort: "Rank", open: {} };
+    return { collapsed: false, tab: "status", size: "medium", sort: "Rank", open: {}, sec: {} };
   }
 }
 
@@ -46,12 +42,16 @@ function clampPos(x: number, y: number, size: { width: number; height: number })
   return { x: Math.max(8, Math.min(x, w - size.width - 8)), y: Math.max(8, Math.min(y, h - size.height - 8)) };
 }
 
-export function setup(ctx: WindowHost) {
+export function setup(ctx: SpindleFrontendContext) {
   const prefs = loadPrefs();
   const size = sizeFor(prefs.collapsed, prefs.size);
   const widget = ctx.ui.createFloatWidget({
-    ...size, initialPosition: clampPos(prefs.x ?? 16, prefs.y ?? 80, size), tooltip: "Naruto Living World",
+    ...size, initialPosition: clampPos(prefs.x ?? 16, prefs.y ?? 80, size), snapToEdge: false, tooltip: "Shinobi Chronicle",
   });
+  /** Out of sight until a chat turns out to be the Naruto bot's. */
+  let here = false;
+  widget.setVisible(here);
+  const show = (on: boolean) => { if (on !== here) widget.setVisible((here = on)); };
   const root = widget.root;
   root.style.height = "100%"; // the host leaves it at auto height, and then nothing scrolls
   const style = document.createElement("style");
@@ -60,8 +60,10 @@ export function setup(ctx: WindowHost) {
   shell.className = "nlw";
   root.replaceChildren(style, shell);
 
-  const ui: Ui = { tab: prefs.tab, shelf: "learned", filter: "", sort: prefs.sort, ready: false, open: prefs.open, size: prefs.size, part: null, person: null, book: "people", poster: null, village: "", undo: null, editing: null, look: null, craft: null, clash: null, notice: "", confirming: null, map: { ...AT_HOME } };
+  const ui: Ui = { tab: prefs.tab, sec: { ...prefs.sec, status: "body" }, filter: "", heard: "", sort: prefs.sort, ready: false, open: prefs.open, size: prefs.size, part: null, person: null, from: null, poster: null, village: "", undo: null, editing: null, clash: null, notice: "", confirming: null, map: { ...AT_HOME } };
   let chatId: string | null = null;
+  /** The open chat's card has the Naruto card's name. */
+  let named = false;
   let viewTurn: number | undefined;
   let last: StateMsg | null = null;
   /** The last state as text, to tell when a refresh brings nothing new. */
@@ -71,12 +73,17 @@ export function setup(ctx: WindowHost) {
   let searchTimer: ReturnType<typeof setTimeout> | undefined;
   /** An edit was sent; keep its form open until the backend accepts it. */
   let pending = false;
-  const scrolls: Partial<Record<Tab, number>> = {};
+  /** How far down each section, and each person's page, was left. */
+  const scrolls = new Map<string, number>();
+  const pageKey = () => (ui.tab === "people" && ui.person ? `page/${ui.person}` : `${ui.tab}/${sectionOf(ui, last)}`);
+  const scroller = () => shell.querySelector<HTMLElement>(".nlw-scroll")!;
+  const keepScroll = () => void scrolls.set(pageKey(), scroller().scrollTop);
+  const backToScroll = () => { scroller().scrollTop = scrolls.get(pageKey()) ?? 0; };
 
   const send = (msg: FrontendToBackend) => ctx.sendToBackend(msg);
   const persist = () => {
     try {
-      localStorage.setItem(UI_KEY, JSON.stringify({ ...prefs, tab: ui.tab, size: ui.size, sort: ui.sort, open: ui.open }));
+      localStorage.setItem(UI_KEY, JSON.stringify({ ...prefs, tab: ui.tab, size: ui.size, sort: ui.sort, open: ui.open, sec: ui.sec }));
     } catch { /* private window: position just isn't remembered */ }
   };
   function applyFilter(): void {
@@ -87,6 +94,8 @@ export function setup(ctx: WindowHost) {
       el.hidden = !!q && !el.dataset.searchText!.includes("words" in el.dataset ? ` ${q}` : q);
       if (!el.hidden) shown++;
     }
+    // A match in a folded arc has to be seen. Emptying the box folds it again.
+    for (const d of shell.querySelectorAll<HTMLDetailsElement>(".nlw-arc")) d.open = q ? !!d.querySelector("[data-search-text]:not([hidden])") : !!ui.open[d.dataset.fold!];
     const none = shell.querySelector<HTMLElement>("[data-none]");
     if (none) none.hidden = !q || shown > 0;
   }
@@ -97,82 +106,33 @@ export function setup(ctx: WindowHost) {
       return;
     }
     const top = shell.querySelector(".nlw-scroll")?.scrollTop ?? 0, ticked = shell.querySelector<HTMLElement>("[data-setting]:focus")?.dataset.setting;
-    shell.innerHTML = `${renderHud(last)}${renderTabs(ui.tab, last ? urgentCount(last) : 0, prefs.tabs)}<div class="nlw-scroll">${last ? render(last, ui) : renderEmpty(message)}</div>${renderFoot(last, !!ui.open.checks)}`;
+    shell.innerHTML = `${renderHud(last)}${renderTabs(ui, last, prefs.tabs)}${renderSections(ui, last)}<div class="nlw-scroll">${last ? render(last, ui) : empty(message)}</div>${renderFoot(last, !!ui.open.checks)}`;
     shell.querySelector(".nlw-scroll")!.scrollTop = top;
     if (ticked) shell.querySelector<HTMLElement>(`[data-setting="${ticked}"]`)?.focus({ preventScroll: true });
     applyFilter();
     sizeMap();
   }
 
-  /** Redraw only the card being edited. `form` too, unless a colour picker is open in it. */
-  function redraw(form = true): void {
-    const old = shell.querySelector(".nlw-pow.editing"), card = old && editedCard(ui);
-    if (!old || !card) return;
-    if (form) return old.replaceWith(card);
-    old.querySelector(".nlw-art")!.replaceWith(card.querySelector(".nlw-art")!);
-    old.querySelector<HTMLTextAreaElement>("[data-look=words]")!.placeholder = card.querySelector<HTMLTextAreaElement>("[data-look=words]")!.placeholder;
+  /** Scroll so that this is at the top. A page that Lumiverse has zoomed measures larger than it scrolls. */
+  function toTop(el: Element, view = scroller()): void {
+    const box = view.getBoundingClientRect(), zoom = box.height / view.offsetHeight || 1;
+    view.scrollTop += (el.getBoundingClientRect().top - box.top) / zoom - 8;
   }
   /** A long form just closed; stay with the card it belonged to. */
   function keepSight(target: string): void {
-    const view = shell.querySelector<HTMLElement>(".nlw-scroll"), card = [...shell.querySelectorAll<HTMLElement>("[data-act=edit]")].find((b) => b.dataset.target === target)?.closest<HTMLElement>(".nlw-pow,li");
+    const view = shell.querySelector<HTMLElement>(".nlw-scroll"), card = [...shell.querySelectorAll<HTMLElement>("[data-act=edit]")].find((b) => b.dataset.target === target)?.closest<HTMLElement>("li");
     if (!view || !card) return;
     const a = view.getBoundingClientRect(), b = card.getBoundingClientRect();
-    if (b.top < a.top || b.top > a.bottom - 80) view.scrollTop += b.top - a.top - 8;
+    if (b.top < a.top || b.top > a.bottom - 80) toTop(card, view);
   }
-  function editedCard(as: Ui): Element | null {
-    if (!last?.view.state.header) return null;
-    const box = document.createElement("div");
-    box.innerHTML = editedCards(last, as);
-    return box.querySelector(".nlw-pow.editing");
+  /** Open a folding section and bring it to the top of the page. */
+  function showFold(id: string): void {
+    const fold = shell.querySelector<HTMLDetailsElement>(`[data-fold="${id}"]`);
+    if (!fold) return;
+    fold.open = true;
+    toTop(fold);
+    fold.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
   }
-
-  /* ---------- drawing ---------- */
-
-  let studio: ((keep: boolean) => void) | null = null;
-  /** Opens the drawing sheet in a window of its own, or over this one where the host has none. */
-  function drawOn(sheet: string): void {
-    const e = ui.look, h = last?.view.state.header;
-    if (!e || !h || studio) return;
-    const iris = sheet === "iris", own = ui.tab === "jutsu" ? last!.crafts.find((c) => craftLook(c) === e.key) : undefined;
-    const under = iris ? irisUnder(own ? craftPowers(own) : powersOf(h), h.name, e) : editedCard({ ...ui, look: { ...e, draft: { ...e.draft, art: undefined } } })?.querySelector(".nlw-art")?.outerHTML ?? "";
-    let modal: ReturnType<typeof ctx.ui.showModal> | null = null;
-    try {
-      const { w, h: tall } = viewport();
-      modal = ctx.ui.showModal({ title: iris ? "Draw the iris" : "Draw the picture", width: Math.min(1040, w - 24), maxHeight: Math.min(900, tall - 24) });
-    } catch { /* two windows are open already, or this host has none */ }
-    const place = modal?.root ?? document.createElement("div");
-    if (modal) place.append(style.cloneNode(true));
-    else { place.className = "nlw-over"; root.append(place); }
-    const close = () => {
-      studio = null;
-      if (modal) modal.dismiss(); else place.remove();
-      shell.querySelector<HTMLElement>(`[data-act="look.draw"][data-sheet="${sheet}"]`)?.focus({ preventScroll: true });
-    };
-    studio = openStudio(place, {
-      under, ...(iris ? { top: 0, tall: 1000 } : tallOf(under)), iris, sketch: artOn(e, sheet),
-      note: (k) => { const d = structuredClone(e); setArt(d, sheet, k); return e.draft.words ?? autoWords(e.key, cleanLook(e.key, d.draft) ?? {}); },
-      pick: async () => (await ctx.uploads.pickFile({ accept: ["image/png", "image/jpeg", "image/webp"], maxSizeBytes: 15_000_000 }))[0]?.bytes ?? null,
-      done: (k) => { if (ui.look === e) { setArt(e, sheet, k); redraw(); } close(); },
-      cancel: close,
-    });
-    // Closing the window with its own button keeps what was drawn; Cancel is there to drop it.
-    modal?.onDismiss(() => studio?.(true));
-  }
-
-  /* ---------- making ---------- */
-
-  /** Change what is being made, then give the same control the focus back in the new form. */
-  function remake(change: () => void, focus: string): void {
-    change();
-    shell.querySelector(".nlw-make")!.outerHTML = craftForm(ui.craft!, bearerOf(last!));
-    shell.querySelector<HTMLElement>(`.nlw-make ${focus}`)?.focus({ preventScroll: true });
-  }
-  function craftInput(el: HTMLInputElement): void {
-    const e = ui.craft!, field = el.dataset.craft!;
-    if (setCraft(e, field, el.value)) return remake(() => {}, `[data-craft="${field}"]`);
-    shell.querySelector(".nlw-make [data-fit]")!.innerHTML = renderFit(fitDraft(e.draft, bearerOf(last!)));
-  }
-
   /* ---------- the fight guide's comparison ---------- */
 
   /** What the jutsu book last found, and whether the enemy's technique is still being typed. */
@@ -189,33 +149,6 @@ export function setup(ctx: WindowHost) {
     if (!e) return;
     naming = false;
     setClash({ name: e.name, rank: e.rank, nature: natureOf(e.nature) }, "[data-clash-name]");
-  }
-
-  let drawing = 0;
-  const under = () => (shell.querySelector<HTMLElement>(".nlw-pow.editing")?.dataset.base ?? "").split(" ").filter(Boolean);
-  /** Change the design, then give the same control the focus back in the new form. */
-  function relook(change: () => void, focus: string): void {
-    change();
-    redraw();
-    shell.querySelector<HTMLElement>(`.nlw-look ${focus}`)?.focus({ preventScroll: true });
-  }
-  /** Lines in the colour of the iris would vanish, so the choice is taken back with the reason. */
-  function keepLines(field: string): void {
-    if (!hasEyes(ui.look!.key) || !/^(?:ink|iris)$/.test(field) || !editedCard(ui)?.hasAttribute("data-lost")) return;
-    relook(() => setField(ui.look!, "ink", "", under()), `[data-look="${field}"]`);
-    fail("Lines in nearly the same colour as the iris wouldn't show, so they are back to automatic.");
-  }
-  function lookInput(el: HTMLInputElement): void {
-    const e = ui.look!, field = el.dataset.look!;
-    // The words change nothing in the picture, and the box must keep its caret.
-    if (field === "words") return setField(e, field, el.value);
-    if (el.type !== "color") return relook(() => setField(e, field, el.value, under()), `[data-look="${field}"]`);
-    setField(e, field, el.value, under());
-    const back = el.closest("div")!.querySelector<HTMLElement>(`button[data-value=""]`);
-    if (back) back.hidden = false;
-    for (const b of el.closest("div")!.querySelectorAll("[aria-pressed=true]")) b.setAttribute("aria-pressed", "false");
-    // A dragged colour fires far more often than the screen refreshes.
-    drawing ||= requestAnimationFrame(() => { drawing = 0; redraw(false); });
   }
 
   /* ---------- map ---------- */
@@ -309,23 +242,36 @@ export function setup(ctx: WindowHost) {
     clearTimeout(hanging);
     hanging = setTimeout(() => { if (!disposed && last && (!ui.editing || !shell.querySelector(".nlw-form"))) paint(); }, 60);
   }
-  const onError = (e: Event) => { const path = (e.target as HTMLElement).dataset?.portrait; if (path && refuse(path)) hang(); };
+  const onError = (e: Event) => {
+    const { portrait, persona } = (e.target as HTMLElement).dataset ?? {};
+    if (persona) hide(persona);
+    if (persona || (portrait && refuse(portrait))) hang();
+  };
 
   function request(): void {
-    const next = ctx.getActiveChat().chatId;
-    if (!listed || next !== chatId) send({ type: "nlw:portraits" });
+    const { chatId: next, characterId } = ctx.getActiveChat();
+    if (!next) show(false);
     if (next !== chatId) {
       chatId = next;
       last = null;
       shown = "";
       viewTurn = undefined;
       pending = false;
-      studio?.(false);
       Object.assign(ui, { editing: null, notice: "", confirming: null, part: null, filter: "", clash: null, map: { ...AT_HOME } });
-      message = chatId ? "Loading…" : "Open a chat to see your shinobi.";
+      message = "Loading…";
+      named = false;
       paint();
+      if (next && characterId) void lookUp(next, characterId);
     }
-    if (chatId) send({ type: "nlw:get", chatId, turn: viewTurn });
+    if (chatId) send({ type: "nlw:get", chatId, turn: viewTurn, named });
+  }
+
+  /** Lumiverse lets a window read the open chat's card without a permission. If it can't, the chat's text still tells. */
+  async function lookUp(chat: string, characterId: string): Promise<void> {
+    const card = (await ctx.characters?.get(characterId).catch(() => null)) as { name?: unknown } | null | undefined;
+    if (disposed || chat !== chatId || !isNarutoCard(card?.name)) return;
+    named = true;
+    send({ type: "nlw:get", chatId: chat, turn: viewTurn, named });
   }
 
   /** Several events follow one reply; ask once, and not at all while the page is out of sight. */
@@ -366,7 +312,7 @@ export function setup(ctx: WindowHost) {
 
   /** Put a card command in the message box; the player sends it. */
   async function say(text: string, brief = `"${text}" is`): Promise<void> {
-    if (ctx.composer.getState().mounted) {
+    if (ctx.composer?.getState().mounted) {
       if (ctx.composer.getState().text.trim()) return fail("The message box already has text. Clear it, then try again.");
       ctx.composer.setText(text);
       ctx.composer.focus();
@@ -376,7 +322,7 @@ export function setup(ctx: WindowHost) {
   }
 
   async function useSave(text: string, use: "resume" | "copy"): Promise<void> {
-    if (use === "resume" && ctx.composer.getState().mounted) {
+    if (use === "resume" && ctx.composer?.getState().mounted) {
       if (ctx.composer.getState().text.trim()) return fail("The message box already has text. Clear it, then press Resume again.");
       ctx.composer.setText(text);
       ctx.composer.focus();
@@ -393,21 +339,28 @@ export function setup(ctx: WindowHost) {
   }
 
   const offs: Array<() => void> = [
+    // A resumed save carries this extension's own block; keep it out of the chat view.
+    ctx.messages.registerTagInterceptor({ tagName: "shinobi", removeFromMessage: true }, () => {}),
     ctx.onBackendMessage((raw) => {
       if (disposed) return;
       const msg = raw as BackendToFrontend;
       switch (msg.type) {
         case "nlw:state":
           if (msg.chatId !== chatId) return;
+          if (!listed || !last) send({ type: "nlw:portraits" });
+          show(true);
           // The scene moved: let the map follow it again.
           if (whereabouts(msg) !== whereabouts(last)) ui.map = { ...AT_HOME };
           if (last && last.turn !== msg.turn) ui.clash = null; // a new exchange, a new technique
-          const known = new Set(last?.edits.map((x) => x.id)), had = new Set(last?.crafts.map((x) => x.id));
+          const known = new Set(last?.edits.map((x) => x.id));
           const text = JSON.stringify(msg);
           const same = text === shown && !pending;
           shown = text;
+          const fighting = !!msg.view.state.combat, turned = fighting !== !!last?.view.state.combat;
           last = msg;
           if (same) return; // nothing to redraw
+          // A fight opens its own section once, and takes it away again when it's over.
+          if (turned) ui.sec.status = fighting ? "fight" : "body";
           Object.assign(ui, leaveOff(ui, msg.settings));
           const tabs = tabsOn(msg.settings);
           if (`${tabs}` !== `${prefs.tabs}`) { prefs.tabs = tabs; persist(); }
@@ -422,12 +375,21 @@ export function setup(ctx: WindowHost) {
             if (ui.undo) ui.notice = "Edit saved.";
           }
           // Don't wipe a half-filled form; it repaints when the form closes.
-          if (!ui.editing || !shell.querySelector(".nlw-form")) paint();
+          if (!ui.editing || !shell.querySelector(".nlw-form")) {
+            paint();
+            if (turned && ui.tab === "status") scroller().scrollTop = 0;
+          }
           const opened = shell.querySelector<HTMLElement>(".nlw-slip.fresh, .nlw-doors.fresh");
           if (opened) { ui.seal = null; opened.focus({ preventScroll: true }); }
-          if (was) keepSight(was === "craft:new" ? `craft:${msg.crafts.find((c) => !had.has(c.id))?.id}` : was);
+          if (was) keepSight(was);
           break;
-        case "nlw:changed": if (msg.chatId === chatId) refresh(); break;
+        case "nlw:away":
+          if (msg.chatId !== chatId || named) return;
+          last = null;
+          shown = "";
+          show(false);
+          break;
+        case "nlw:changed": if (msg.chatId === null || msg.chatId === chatId) refresh(); break;
         case "nlw:save.text": void useSave(msg.text, msg.use); break;
         case "nlw:found": {
           const list = shell.querySelector("#nlw-found");
@@ -490,18 +452,30 @@ export function setup(ctx: WindowHost) {
     const act = b.dataset.act!;
     if (act === "expand" || act === "collapse") return collapse(act === "collapse");
     if (act !== "save.delete") ui.confirming = null;
-    if (ui.craft && act !== "craft.delete") ui.craft.sure = false;
     ui.notice = "";
     ui.undo = null;
     switch (act) {
       case "tab":
-        scrolls[ui.tab] = shell.querySelector(".nlw-scroll")!.scrollTop;
-        // The filter box is shared; a word typed for jutsu shouldn't hide ledger lines.
-        Object.assign(ui, { tab: b.dataset.tab as Tab, editing: null, filter: b.dataset.tab === ui.tab ? ui.filter : "" });
+        keepScroll();
+        if (b.dataset.sec) ui.sec[b.dataset.tab as Tab] = b.dataset.sec;
+        // A second tap on People closes the page that's open. The filter box is shared; a word typed for jutsu shouldn't hide ledger lines.
+        if (b.dataset.tab !== ui.tab) ui.filter = "";
+        else if (ui.person) Object.assign(ui, { person: null, filter: ui.from?.sec === "people" ? ui.filter : "" });
+        Object.assign(ui, { tab: b.dataset.tab as Tab, editing: null });
         persist();
         paint();
-        shell.querySelector(".nlw-scroll")!.scrollTop = scrolls[ui.tab] ?? 0;
+        backToScroll();
+        if (b.dataset.to) return showFold(b.dataset.to);
         return shell.querySelector<HTMLElement>(`[role=tab][data-tab="${ui.tab}"]`)?.focus();
+      case "sec":
+        keepScroll();
+        ui.sec[ui.tab] = b.dataset.sec!;
+        Object.assign(ui, { person: null, editing: null, filter: "" });
+        persist();
+        paint();
+        backToScroll();
+        return shell.querySelector<HTMLElement>(`[data-sec="${b.dataset.sec}"][role=tab]`)?.focus();
+      case "heard": ui.heard = b.dataset.id!; paint(); return shell.querySelector<HTMLElement>(`[data-act=heard][data-id="${ui.heard}"]`)?.focus({ preventScroll: true });
       case "checks":
         ui.open.checks = !ui.open.checks;
         persist();
@@ -515,12 +489,16 @@ export function setup(ctx: WindowHost) {
         return [...shell.querySelectorAll<HTMLElement>("[data-act=who]")].find((x) => x.dataset.name === name)?.focus({ preventScroll: true });
       }
       case "page": {
-        const back = ui.tab === "people" && !ui.person;
-        if (back) scrolls.people = shell.querySelector(".nlw-scroll")!.scrollTop;
-        Object.assign(ui, { tab: "people", person: b.dataset.name!, editing: null, filter: back ? ui.filter : "" });
+        // From one page to the next, Back still leads to where the first was opened.
+        if (ui.tab !== "people" || !ui.person) {
+          keepScroll();
+          ui.from = { tab: ui.tab, sec: sectionOf(ui, last) };
+        }
+        ui.sec.people = "people";
+        Object.assign(ui, { tab: "people", person: b.dataset.name!, editing: null });
         persist();
         paint();
-        shell.querySelector(".nlw-scroll")!.scrollTop = 0;
+        scroller().scrollTop = 0;
         return shell.querySelector<HTMLElement>('[data-act="page.back"]')?.focus({ preventScroll: true });
       }
       case "seal":
@@ -529,11 +507,6 @@ export function setup(ctx: WindowHost) {
       case "doors":
         ui.seal = { name: "chapter", slip: Number(b.dataset.chapter) };
         return send({ type: "nlw:doors", chatId: chatId!, turn: viewTurn });
-      case "book":
-        Object.assign(ui, { book: b.dataset.book, filter: "" });
-        paint();
-        shell.querySelector(".nlw-scroll")!.scrollTop = 0;
-        return shell.querySelector<HTMLElement>(`[data-book="${ui.book}"]`)?.focus({ preventScroll: true });
       case "poster": {
         const name = b.dataset.name!;
         ui.poster = ui.poster === name ? null : name;
@@ -541,49 +514,22 @@ export function setup(ctx: WindowHost) {
         return [...shell.querySelectorAll<HTMLElement>("[data-act=poster]")].find((x) => x.dataset.name === name)?.focus({ preventScroll: true });
       }
       case "page.back": {
-        const name = ui.person;
-        ui.person = null;
+        const name = ui.person, { tab, sec } = ui.from ?? { tab: "people" as Tab, sec: "people" };
+        ui.sec[tab] = sec;
+        Object.assign(ui, { from: null }, leaveOff({ tab, person: null }, last!.settings));
+        persist();
         paint();
-        shell.querySelector(".nlw-scroll")!.scrollTop = scrolls.people ?? 0;
+        backToScroll();
         return [...shell.querySelectorAll<HTMLElement>("[data-act=page]")].find((x) => x.dataset.name === name)?.focus({ preventScroll: true });
       }
       case "size":
         ui.size = b.dataset.size as Size;
         return collapse(false);
-      case "shelf": Object.assign(ui, { shelf: b.dataset.shelf, editing: null }); return paint();
       case "edit": {
         ui.editing = b.dataset.target === "vitals" && ui.editing === "vitals" ? null : b.dataset.target!; // the pencil closes its form too
         if (ui.editing === "vitals") ui.tab = "status"; // its button sits in the HUD, on every tab
-        const key = lookKey(ui.editing), making = craftKey(ui.editing);
-        if (making) {
-          const { id = null, ...draft } = last?.crafts.find((c) => c.id === making) ?? { kind: "jutsu" as CraftKind };
-          ui.craft = { id, draft: structuredClone(draft) };
-        }
-        ui.look = key ? { key, draft: structuredClone(last?.looks[key] ?? {}), side: "both", more: false } : null;
         paint();
-        if (key) return shell.querySelector<HTMLElement>(".nlw-look button,.nlw-look select")?.focus({ preventScroll: true });
         return shell.querySelector<HTMLElement>(".nlw-form input,.nlw-form select,.nlw-form textarea")?.focus();
-      }
-      case "look.side": return relook(() => { ui.look!.side = b.dataset.side as Side; }, `[data-side="${b.dataset.side}"]`);
-      case "look.eye": return relook(() => setEye(ui.look!, b.dataset.eye ? Number(b.dataset.eye) : null), `[data-eye="${b.dataset.eye}"]`);
-      case "look.set": relook(() => setField(ui.look!, b.dataset.field!, b.dataset.value!, under()), b.dataset.value || b.dataset.field === "pupil" ? `[data-field="${b.dataset.field}"][data-value="${b.dataset.value}"]` : `[data-look="${b.dataset.field}"]`);
-        return keepLines(b.dataset.field!);
-      case "look.same": return relook(() => sameAsBoth(ui.look!), `[data-side="${ui.look!.side}"]`);
-      case "look.reset": return relook(() => { ui.look!.draft = {}; }, '[data-act="look.reset"]');
-      case "look.draw": return drawOn(b.dataset.sheet!);
-      case "look.wipe": return relook(() => setArt(ui.look!, b.dataset.sheet!, null), `[data-act="look.draw"][data-sheet="${b.dataset.sheet}"]`);
-      case "craft.kind": return remake(() => { const { name, does, weak } = ui.craft!.draft; ui.craft!.draft = { kind: b.dataset.value as CraftKind, name, does, weak }; }, `[data-value="${b.dataset.value}"]`);
-      case "craft.example": return remake(() => { ui.craft!.draft = structuredClone(EXAMPLES[Number(b.dataset.value)]!); }, `[data-act="craft.example"][data-value="${b.dataset.value}"]`);
-      case "craft.nature": return remake(() => toggleNature(ui.craft!, b.dataset.value!), `[data-act="craft.nature"][data-value="${b.dataset.value}"]`);
-      case "craft.seal": return remake(() => addSeal(ui.craft!, b.dataset.value!), `[data-act="craft.seal"][data-value="${b.dataset.value}"]`);
-      case "craft.unseal": return remake(() => addSeal(ui.craft!, null), `[data-act="craft.unseal"]`);
-      case "craft.delete":
-        if (!ui.craft!.sure) return remake(() => { ui.craft!.sure = true; }, `[data-act="craft.delete"]`);
-        pending = true;
-        return send({ type: "nlw:craft", chatId: chatId!, id: b.dataset.id!, craft: null, turn: viewTurn });
-      case "craft.say": {
-        const c = last!.crafts.find((x) => x.id === b.dataset.id);
-        return c && void say(craftSay(c, last!.view.state.header?.name ?? ""), `${c.name} is`);
       }
       case "clash": {
         const field = b.dataset.field as "rank" | "nature", value = b.dataset.value!;
@@ -654,15 +600,6 @@ export function setup(ctx: WindowHost) {
     } else if (form.dataset.form === "import") {
       pending = true;
       send({ type: "nlw:save.import", chatId, text: String(new FormData(form).get("text") ?? "") });
-    } else if (form.dataset.form === "look") {
-      const { key, draft } = ui.look!;
-      pending = true;
-      send({ type: "nlw:look", chatId, key, look: cleanLook(key, draft), turn: viewTurn });
-    } else if (form.dataset.form === "craft") {
-      const { id, draft } = ui.craft!;
-      if (!/\p{L}{2}/u.test(draft.name ?? "")) return fail("Give it a name first.");
-      pending = true;
-      send({ type: "nlw:craft", chatId, ...(id ? { id } : {}), craft: { natures: [], ...draft, name: draft.name! }, turn: viewTurn });
     } else {
       const lines = linesFor(form);
       if (lines.length) edit(lines);
@@ -677,9 +614,7 @@ export function setup(ctx: WindowHost) {
     } else if (el.matches("[data-places]")) {
       ui.map.query = el.value;
       shell.querySelector(".nlw-atlas__found")!.innerHTML = searchResults(el.value, mapInfo());
-    } else if (ui.look && el.matches("[data-look]")) lookInput(el);
-    else if (ui.craft && el.matches("[data-craft]")) craftInput(el);
-    else if (el.matches("[data-search]")) {
+    } else if (el.matches("[data-search]")) {
       if (el.matches("[data-clash-name]")) {
         ui.clash = { ...clashOf(last!.view, ui.clash), name: el.value, by: "" };
         naming = true;
@@ -705,7 +640,6 @@ export function setup(ctx: WindowHost) {
       paint();
       return shell.querySelector<HTMLElement>("[data-village]")?.focus();
     }
-    if (ui.look && el.type === "color" && el.dataset.look) return keepLines(el.dataset.look);
     if (el.dataset.clash) return setClash({ [el.dataset.clash]: el.checked }, `[data-clash="${el.dataset.clash}"]`);
     if (key) send({ type: "nlw:settings", chatId, patch: { [key]: el.type === "checkbox" ? el.checked : Number(el.value) } });
   };
@@ -726,7 +660,11 @@ export function setup(ctx: WindowHost) {
       e.preventDefault();
       return pickPart(part.dataset.part as Region);
     }
-    if ((e.target as Element).matches("[role=tab]") && (key === "ArrowRight" || key === "ArrowLeft")) {
+    if ((e.target as Element).matches(".nlw-secs [role=tab]") && (key === "ArrowRight" || key === "ArrowLeft")) {
+      const all = [...shell.querySelectorAll<HTMLElement>(".nlw-secs [role=tab]")], at = all.indexOf(e.target as HTMLElement);
+      return all[(at + (key === "ArrowRight" ? 1 : all.length - 1)) % all.length]!.click();
+    }
+    if ((e.target as Element).matches(".nlw-tabs [role=tab]") && (key === "ArrowRight" || key === "ArrowLeft")) {
       const tabs = prefs.tabs ?? TABS, to = tabs[(tabs.indexOf(ui.tab) + (key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
       return shell.querySelector<HTMLElement>(`[role=tab][data-tab="${to}"]`)?.click();
     }
@@ -759,8 +697,8 @@ export function setup(ctx: WindowHost) {
   for (const [t, fn] of listeners) shell.addEventListener(t, fn);
   const onFold = (e: Event) => {
     const d = e.target as HTMLDetailsElement;
-    if (ui.look && d.dataset?.more !== undefined && d.isConnected) return void (ui.look.more = d.open);
     if (!d.dataset?.fold || !d.isConnected || ui.open[d.dataset.fold] === d.open) return;
+    if (ui.filter.trim() && d.matches(".nlw-arc")) return; // the search opened it, not the player
     ui.open[d.dataset.fold] = d.open;
     persist();
   };
@@ -774,13 +712,12 @@ export function setup(ctx: WindowHost) {
   window.addEventListener("resize", onResize);
   document.addEventListener("visibilitychange", onSight);
 
-  openShelf({ url: (path) => ctx.assets.url(path), ask: (path) => send({ type: "nlw:portrait", path }) });
+  openShelf({ url: ctx.assets && ((path) => ctx.assets!.url(path)), ask: (path) => send({ type: "nlw:portrait", path }) });
   paint();
   request();
 
   return () => {
     disposed = true;
-    studio?.(false);
     clearTimeout(searchTimer);
     clearTimeout(asking);
     clearTimeout(hanging);

@@ -1,12 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { hostArt } from "../src/frontend/cloak";
 import { crest, nationStyle, plate, seal } from "../src/frontend/crest";
 import { bodyPanel } from "../src/frontend/body";
 import { renderCast } from "../src/frontend/cast";
 import { face, phaseOf, picture, standIns } from "../src/frontend/faces";
 import { PORTRAITS } from "../src/frontend/portraits";
-import { summonArt } from "../src/frontend/summonart";
-import { renderContracts } from "../src/frontend/summons";
 import { castOf, partyOf, presentIn, samePerson, shortName, toneOf } from "../src/shared/cast";
 import { buildView, fold } from "../src/shared/engine";
 import { databookOf } from "../src/shared/people";
@@ -14,7 +11,6 @@ import { beastNamed } from "../src/shared/powers";
 import { parseHeader } from "../src/shared/parse";
 import { saveRecords } from "../src/shared/records";
 import { buildSave, RESUME } from "../src/shared/save";
-import { CLANS, clanIn, standingOf, type ClanKey } from "../src/shared/summons";
 import { formNamed, formsIn } from "../src/shared/forms";
 import { inText, isLabel, someone, standIn, villageOf } from "../src/shared/standins";
 import { DEFAULT_SETTINGS } from "../src/shared/types";
@@ -45,6 +41,13 @@ describe("village headbands", () => {
     expect(band("Konoha Jōnin, former ANBU captain", "Konohagakure")).toBe("leaf");
     expect(band("former Kiri Genin", "Konohagakure")).toBe("leaf"); // the new village's plate
   });
+  test("a rogue's old village comes from where they were born, if the line names no other", () => {
+    expect(band("missing-nin", "rogue, the Ash Crows (leader)")).toBe("leaf struck");
+    expect(band("leader", "rogue, the Ash Crows (leader)")).toBe("leaf struck");
+    expect(band("missing-nin, former Kiri Genin", "rogue")).toBe("mist struck");
+    expect(bandOf(parseHeader(header().replace("Konoha orphan", "Land of Fire orphan").replace(POST, "missing-nin").replace(ALLY, "Allegiance: rogue"))!)).toEqual({ village: null, struck: true });
+    expect(band("bounty hunter", "independent, the Ash Crows")).toBe("null");
+  });
   test("students and civilians have none", () => {
     expect(bandOf(who("Academy student", "Konohagakure"))).toBeNull();
     expect(bandOf(who("civilian apprentice", "Konohagakure"))).toBeNull();
@@ -58,56 +61,18 @@ describe("village headbands", () => {
     for (const t of ["the Hidden Falls caravan", "a cloud of dust", "his rain cloak", "stone bridge"]) expect(villageIn(t)).toBeNull();
     expect(villageIn("Sunagakure envoy to Konohagakure")).toBe("sand");
   });
-  test("the mark reaches the seal, the colours and the jinchūriki stages", () => {
+  test("the mark reaches the seal and the colours", () => {
     const sand = { village: "sand", struck: true } as const;
     expect(crest(sand, "")).toContain("Sunagakure forehead protector, scratched through");
     expect(nationStyle(sand)).toContain("--nation:");
     expect(nationStyle({ village: "leaf", struck: false })).toBe("");
     expect(plate({ village: null, struck: false })).not.toContain("translate(50 50) scale(1.55");
     expect(seal("mist")).toContain("<path");
-    const at = (b: Parameters<typeof hostArt>[3]) => hostArt({ tails: 9, name: "", pool: null, half: false, cloak: true, form: "shroud", out: 1, linked: false }, {}, false, b);
-    expect(at({ village: "leaf", struck: false })).toContain('class="mark"');
-    expect(at({ village: null, struck: false })).not.toContain('class="mark"');
-    expect(at(null).length).toBeLessThan(at({ village: null, struck: false }).length);
   });
 });
 
-describe("summoning contracts", () => {
+describe("summoning contracts in the ledger", () => {
   const SIG = "Summoning (C · 17 · Usable) · Substitution (E · 4)";
-  test("shows who answers at each standing, with the day's costs", () => {
-    const v = view(reply({ sig: SIG }, ["Contract: Toads Unknown → Tolerated (signed the scroll in blood)"]));
-    const [c] = v.contracts;
-    expect(c).toMatchObject({ name: "Toads", clan: "toad", standing: "Tolerated", stage: "Usable" });
-    expect(c!.sizes.map((z) => [z.size, z.willing])).toEqual([["Small", true], ["Medium", true], ["Boss", false]]);
-    expect(c!.sizes[0]!.cost).toEqual([17]);
-    expect(c!.sizes[2]!.cost).toHaveLength(2);
-    expect(c!.sizes[2]!.what).toBe("Gamabunta");
-    expect(c!.sizes[2]!.answer).toBe("Comes angry and may leave");
-    const w = view(reply({ sig: SIG }, ["Contract: Toads Unknown → Tolerated (signed)"]), "ok", reply({ sig: SIG, day: 5 }, ["Contract: Toads Tolerated → Recognised (fought beside Gamakichi)"]));
-    expect(w.contracts).toHaveLength(1);
-    expect(w.contracts[0]!.sizes[2]!.willing).toBe(true);
-    expect(w.contracts[0]!.met).toEqual(["Gamakichi"]);
-    expect(w.contracts[0]!.history.map((x) => x.standing)).toEqual(["Recognised", "Tolerated"]);
-  });
-  test("writes a call only when Summoning is learned", () => {
-    const ledger = ["Contract: Slugs Unknown → Tolerated (signed)"];
-    const yes = view(reply({ sig: SIG }, ledger)), no = view(reply({}, ledger));
-    expect(yes.contracts[0]!.sizes[0]!.say).toContain("Summoning");
-    expect(yes.contracts[0]!.sizes[0]!.say).toContain("small slug");
-    expect(no.contracts[0]!.sizes.every((z) => z.say === "")).toBe(true);
-    expect(renderContracts(msg(yes))).toContain('data-act="say"');
-    expect(renderContracts(msg(no))).not.toContain('data-act="say"');
-    expect(renderContracts(msg(no))).toContain("Learn Summoning");
-    const studying = view(reply({}, [...ledger, "Jutsu: Summoning Studying 1/3 (Jiraiya)"]));
-    expect(studying.summons).toBe(false);
-  });
-  test("a boss won't fit in a tunnel", () => {
-    const deep = reply({ sig: SIG }, ["Contract: Snakes Recognised → Trusted (kept his word)"]).replace("Training Ground 3", "Flooded Tunnels");
-    const [c] = view(deep).contracts;
-    expect(c!.sizes[2]).toMatchObject({ willing: true, say: "" });
-    expect(c!.sizes[2]!.blocks).toContain("No room for a boss down here");
-    expect(c!.sizes[0]!.say).not.toBe("");
-  });
   test("reads the contracts a save lists, and keeps them when the ledger moves on", () => {
     const save = `***\n- Sheet beyond the header: [Rasengan | A | 75 | Usable | seals: none | Jiraiya, Day 40; Contracts: Toads — Recognised — Gamakichi, Gamabunta — owes Gamabunta a cup of sake; Ninken — Tolerated — none met — none; bloodline stage history and Sight]\n- Location states: [none]`;
     const got = saveRecords(save).filter((r) => r.kind === "contract");
@@ -117,23 +82,12 @@ describe("summoning contracts", () => {
   test("contracts survive a save and a new chat", () => {
     const listed = `===NARUTO_CAMPAIGN_SAVE===\n${header()}\nOPERATIONAL STATE:\n- Sheet beyond the header: [Shadow Clone | B | 33 | Usable | seals: Ram, Snake, Tiger | Kakashi; Contracts: Toads — Recognised — Gamakichi — owes Gamabunta sake; Slugs — Tolerated — none — none; bloodline stage history: none]\n- Last moment: the posts\n===END_SAVE===`;
     const old = fold(msgs(START, `${header({ sig: SIG })}\n${listed}`, "ok", reply({ sig: SIG, day: 4 }, ["Contract: Slugs Tolerated → Recognised (carried the wounded)"]))).state;
-    const pacts = (s: typeof old) => buildView(s).contracts.map((c) => [c.name, c.standing, c.met, c.owed]);
+    const pacts = (s: typeof old) => s.records.filter((r) => r.kind === "contract").map((c) => [c.id, c.state, c.met, c.owed]);
     const want = [["Slugs", "Recognised", [], ""], ["Toads", "Recognised", ["Gamakichi"], "owes Gamabunta sake"]];
-    expect(pacts(old)).toEqual(want as any);
+    expect(new Set(pacts(old).map(String))).toEqual(new Set(want.map(String)));
     const save = buildSave(old)!, next = fold(msgs(`${RESUME}\n\n${save}`, reply({ sig: SIG, day: 4 }))).state;
     expect(new Set(pacts(next).map(String))).toEqual(new Set(want.map(String)));
     expect(next.jutsu.map((j) => j.name).some((n) => /toads|slugs|contract/i.test(n))).toBe(false);
-  });
-  test("every clan has a picture with parts of its own", () => {
-    // Cards share a page, so one id must never stand for two shapes.
-    const clips = new Map<string, string>();
-    for (const c of [null, ...(Object.keys(CLANS) as ClanKey[])]) for (const [, id, shape] of summonArt(c).matchAll(/<clipPath id="([^"]+)">(.*?)<\/clipPath>/g)) {
-      expect(clips.get(id!) ?? shape!).toBe(shape!);
-      clips.set(id!, shape!);
-    }
-    for (const c of [null, ...(Object.keys(CLANS) as ClanKey[])]) expect(summonArt(c)).not.toMatch(/NaN|undefined/);
-    expect([clanIn("Toads of Mount Myōboku"), clanIn("Ninken"), clanIn("Ryūchi Cave"), clanIn("Ninneko"), clanIn("Crows")]).toEqual(["toad", "hound", "snake", "cat", null]);
-    expect(["Unknown", "Tolerated", "Trusted", "Honored", "Recognized (x)", "pending"].map(standingOf)).toEqual(["Unknown", "Tolerated", "Trusted", "Honoured", "Recognised", null]);
   });
 });
 
@@ -294,7 +248,7 @@ describe("squad and nearby", () => {
     expect(["Akari", "Akari Tatsushiro", "Kakashi", "man 1"].map((n) => picture(n, "Part I", [], from))).toEqual([null, "More people/Akari Tatsushiro", "Kakashi Hatake", null]);
     expect(standIns([{ name: "Akari", about: ["his"], unnamed: false }], from)("Akari")).toStartWith("Stand-ins/man");
   });
-  test("a village's lookout wears its headband, and a tailed beast is never given somebody's face", () => {
+  test("a village's lookout wears its headband, and a tailed beast is never given somebody's face, only the plain one", () => {
     const { cast } = view(reply().replace("Kakashi Hatake, Sakura Haruno at the posts", "Chōmei, Waterfall Lookout, Mist swordsman, two scouts — lookout climbing the rim trail"));
     const near = cast.people.filter((p) => p.here);
     expect(near.map((p) => [p.name, p.unnamed, p.village])).toEqual([["Chōmei", false, null], ["Waterfall Lookout", true, "waterfall"], ["Mist swordsman", true, "mist"], ["Two scouts", true, null]]);
@@ -303,7 +257,7 @@ describe("squad and nearby", () => {
     expect(near.map((p) => stand(p.name))).toEqual([null, null, "man ninja mist 4", "man 1"]);
     expect(["Chōmei", "Kokuō", "Son Gokū", "the Nine-Tails", "Kurama", "Yakumo Kurama", "Naruto Uzumaki", "Two scouts"].map(beastNamed)).toEqual([7, 5, 4, 9, 9, 0, 0, 0]);
     expect(shortName("Son Gokū")).toBe("Son Gokū");
-    expect(face({ name: "Chōmei", band: null, worn: [] }, "Part I")).toContain("nlw-beast");
+    expect(face({ name: "Chōmei", band: null, worn: [] }, "Part I")).toBe(face({ name: "Cho", band: null, worn: [] }, "Part I").replaceAll("Cho", "Chōmei"));
   });
   test("only people with a known village wear its colours", () => {
     const sit = (name: string, unnamed: boolean, band: Parameters<typeof face>[0]["band"] = null) => face({ name, band, worn: [], unnamed }, "Part I");

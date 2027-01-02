@@ -1,4 +1,4 @@
-import type { StateMsg, Ui } from "./view";
+import type { StateMsg, Ui } from "./ui";
 import type { Wanted } from "../shared/bingo";
 import { shortName } from "../shared/cast";
 import { isOn } from "../shared/features";
@@ -45,7 +45,7 @@ function poster(w: Wanted, msg: StateMsg, ui: Ui, s: Scene): string {
 }
 
 export function renderBingo(msg: StateMsg, ui: Ui, s: Scene, checks: string): string {
-  const { reader, home, outlaw, you, unlisted, list } = msg.bingo, name = shortName(s.you), town = home ? villageName(home) : "";
+  const { reader, home, outlaw, you, unlisted, pending, list } = msg.bingo, name = shortName(s.you), town = home ? villageName(home) : "";
   const group = (title: string, shelf: Wanted["shelf"], note = "") => {
     const those = list.filter((w) => w.shelf === shelf);
     return those.length ? `<section class="nlw-bk__g"><h4>${title}<small>${those.length}</small></h4>${note ? `<p class="nlw-bb__n">${note}</p>` : ""}<ul class="nlw-bb__l">${those.map((w) => poster(w, msg, ui, s)).join("")}</ul></section>` : "";
@@ -55,6 +55,7 @@ export function renderBingo(msg: StateMsg, ui: Ui, s: Scene, checks: string): st
     : `The posters on any notice board. ${town ? `${town} gives` : "Villages give"} the whole book to chūnin and above.`;
   const own = you ? `<section class="nlw-bk__g"><h4>${you.shelf === "off" ? `${esc(name)}'s old page` : `${esc(name)}'s page`}</h4><ul class="nlw-bb__l one">${poster(you, msg, ui, s)}</ul></section>`
     : outlaw ? `<p class="nlw-bb__free"><b>${esc(name)} isn't in it yet.</b> ${unlisted ? `${esc(cap(unlisted))}.` : msg.settings.inject ? "The AI has been asked to say on the ledger when that changes." : "When the ledger gives a price, the page appears here."}</p>` : "";
+  const news = pending ? `<p class="nlw-bb__free"><b>The story has named a price that isn't in the book yet.</b> ${msg.settings.inject ? "The AI has been asked to put it on the ledger." : "It appears here once the ledger has it."}</p>` : "";
   return `<p class="nlw-dim nlw-small nlw-hint">${hint}</p>${list.length ? `<div class="nlw-tools"><input type="search" data-filter aria-label="Find someone in the Bingo Book" placeholder="Find a name, village or crime" value="${esc(ui.filter)}"></div><p class="nlw-empty" data-none hidden>Nobody like that is in it.</p>` : ""}
-    <div class="nlw-bb">${own}${group("Wanted", "wanted")}${group("Priced by the black market", "market", "No village is after them. Somebody would still pay.")}${group("In other villages' books", "elsewhere")}${group("Crossed out", "off")}${list.length || own ? "" : `<p class="nlw-bb__free">${/NS-HIST/.test(msg.view.state.header!.token) ? "Nobody has left a list from this age. Whoever your story puts a price on will be here." : "Nobody is in it that you could know of."}</p>`}</div>${checks}`;
+    <div class="nlw-bb">${news}${own}${group("Wanted", "wanted")}${group("Priced by the black market", "market", "No village is after them. Somebody would still pay.")}${group("In other villages' books", "elsewhere")}${group("Crossed out", "off")}${list.length || own ? "" : `<p class="nlw-bb__free">${/NS-HIST/.test(msg.view.state.header!.token) ? "Nobody has left a list from this age. Whoever your story puts a price on will be here." : "Nobody is in it that you could know of."}</p>`}</div>${checks}`;
 }

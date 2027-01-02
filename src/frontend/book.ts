@@ -1,6 +1,5 @@
-import type { StateMsg, Ui } from "./view";
+import type { StateMsg, Ui } from "./ui";
 import { samePerson, shortName, toneOf } from "../shared/cast";
-import { isOn } from "../shared/features";
 import type { Course, Fate, Slip } from "../shared/fates";
 import type { Page, PageJutsu } from "../shared/people";
 import type { LedgerRecord } from "../shared/types";
@@ -11,6 +10,7 @@ import { nationStyle, seal } from "./crest";
 import { face, phaseOf, standIns } from "./faces";
 import { traitBar } from "./guide";
 import { btn, esc, wait } from "./html";
+import { placeName } from "./sections";
 
 /** The People tab: everybody the character knows or has heard of, and a page for each. */
 
@@ -21,7 +21,7 @@ const ORDER: Array<Village | null> = ["leaf", "sand", "mist", "cloud", "stone", 
 const placeIn = (v: Village | null) => { const i = ORDER.indexOf(v); return i < 0 ? 99 : i; };
 const bandFor = (p: Page): Band => ({ village: p.band, struck: /\bmissing-nin\b/i.test(p.rank) });
 
-function sceneFor(msg: StateMsg): Scene {
+export function sceneFor(msg: StateMsg): Scene {
   const { cast, state, band } = msg.view, made = msg.book.pages.filter((p) => !p.listed && !cast.people.some((x) => samePerson(x.name, p.name)));
   return { you: state.header!.name || "you", mine: band, phase: phaseOf(state.header!), fighting: !!state.combat, worn: cast.worn, people: cast.people, stand: standIns([...cast.people, ...made.map((p) => ({ name: p.name, about: [], unnamed: false }))]) };
 }
@@ -109,7 +109,7 @@ function page(p: Page, msg: StateMsg, ui: Ui, checks: string): string {
   const ties = p.ties.map((t) => { const o = msg.book.pages.find((x) => x.name === t.name)!; return `<li><button type="button" data-act="page" data-name="${esc(t.name)}">${pic(o, s)}<span><b>${esc(shortName(t.name))}</b><small>${esc(cap(t.what))}</small></span></button></li>`; }).join("");
   const news = [...(p.last ? [{ day: p.last.day.match(/\d+/)?.[0] ?? null, text: [cap(p.last.state), p.last.cause].filter(Boolean).join(". ") }] : []), ...p.heard];
   const tone = toneOf(p.toYou?.state ?? "");
-  return `<div class="nlw-bk__top">${btn("page.back", ui.book === "wanted" ? "‹ Bingo Book" : "‹ Databook", {})}</div>
+  return `<div class="nlw-bk__top">${btn("page.back", `‹ ${ui.from ? placeName(ui.from) : "Databook"}`)}</div>
     <article class="nlw-bk"${nationStyle(bandFor(p))}><div class="nlw-bk__hero${p.dead ? " away" : ""}">${pic(p, s, "wide")}<div><h3>${esc(p.name)}</h3>${p.called ? `<p class="nlw-bk__aka">${esc(p.called)}</p>` : ""}
       ${p.rank ? `<p class="nlw-bk__rank">${esc(p.rank)}</p>` : ""}<div class="nlw-chips">${chip(p.village ? villageName(p.village) : "", p.village ? seal(p.village) : "")}${chip(p.clan && `${p.clan} clan`)}${chip(p.team)}</div>
       <p class="nlw-bk__seen${tone === "plain" ? "" : ` ${tone}`}">${esc([lastSeen(p), p.toYou ? cap(p.toYou.state) : ""].filter(Boolean).join(" · "))}</p>${act ? `<div class="nlw-acts">${act}</div>` : ""}</div></div>
@@ -124,10 +124,9 @@ function page(p: Page, msg: StateMsg, ui: Ui, checks: string): string {
 }
 
 /** `checks` are the boxes that show more than the character knows. */
-export function renderBook(msg: StateMsg, ui: Ui, checks: string): string {
+export function renderBook(msg: StateMsg, ui: Ui, at: string, checks: string): string {
   const open = ui.person ? pageOf(msg, ui.person) : null;
   if (open) return page(open, msg, ui, checks);
-  const seg = (id: Ui["book"], label: string) => `<button type="button" class="nlw-seg" data-act="book" data-book="${id}" aria-pressed="${ui.book === id}">${label}</button>`;
-  return `${isOn(msg.settings, "people") && isOn(msg.settings, "bingo") ? `<div class="nlw-segs">${seg("people", "Databook")}${seg("wanted", "Bingo Book")}</div>` : ""}${ui.book === "wanted" ? renderBingo(msg, ui, sceneFor(msg), checks) : shelf(msg, ui, checks)}`;
+  return at === "wanted" ? renderBingo(msg, ui, sceneFor(msg), checks) : shelf(msg, ui, checks);
 }
 export const pageOf = (msg: StateMsg, name: string): Page | null => msg.book.pages.find((p) => p.name === name) ?? msg.book.pages.find((p) => samePerson(p.name, name)) ?? null;

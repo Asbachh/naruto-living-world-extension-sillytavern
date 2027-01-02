@@ -2,6 +2,7 @@
 import { Glob, type BunPlugin } from "bun";
 import { rm } from "node:fs/promises";
 import { isPicture } from "../src/shared/portraits";
+import { wire } from "./wire";
 
 const pictures: BunPlugin = {
   name: "pictures",
@@ -11,7 +12,7 @@ const pictures: BunPlugin = {
 };
 const { version } = await Bun.file("package.json").json(), manifest = await Bun.file("manifest.json").json();
 if (manifest.version !== version) throw new Error(`package.json says ${version}, manifest.json ${manifest.version}`);
-const r = await Bun.build({ entrypoints: ["src/st/main.ts"], outdir: "dist", naming: "game.js", target: "browser", format: "esm", plugins: [pictures] });
+const r = await Bun.build({ entrypoints: ["src/st/main.ts"], outdir: "dist", naming: "game.js", target: "browser", format: "esm", plugins: [pictures, wire] });
 if (!r.success) throw new AggregateError(r.logs, "It did not build");
 const portraits = (await Array.fromAsync(new Glob("**/*").scan("portraits"))).map((f) => f.replaceAll("\\", "/")).filter((f) => isPicture(`portraits/${f}`)).sort();
 await Bun.write("portraits/list.json", `${JSON.stringify(portraits, null, 0).replaceAll('","', '",\n"')}\n`);

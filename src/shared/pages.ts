@@ -1,7 +1,5 @@
 import { pastHeader, parseHeader, tidy } from "./parse";
 import { arcOfChapter, chaptersOf, placeOf } from "./world";
-import type { LoreEntry, Said } from "../st/host";
-import { scanOf } from "../st/scan";
 
 /**
  * Which of the card's pages the AI gets for one reply, and how much of each.
@@ -10,7 +8,16 @@ import { scanOf } from "../st/scan";
  * somebody who has left stay out, and a reply that broke its header doesn't
  * cost the next one its lore. Nothing is written back to the lorebook.
  */
-type Entry = LoreEntry;
+export interface Entry {
+  readonly id: string; readonly comment: string; readonly content: string;
+  readonly disabled: boolean; readonly constant: boolean;
+  readonly key: readonly string[]; readonly keysecondary: readonly string[];
+  readonly selective: boolean; readonly selective_logic: number;
+  readonly use_regex: boolean; readonly case_sensitive: boolean;
+  readonly use_probability: boolean; readonly probability: number; readonly cooldown: number;
+  readonly delay_until_recursion: boolean; readonly scan_depth: number | null;
+}
+export interface Said { readonly content: string; readonly is_user: boolean }
 export interface Choice {
   disabled: string[]; forced: string[]; mutated: Array<{ id: string; content: string }>;
   /** Characters left out that the host would have sent. */
@@ -139,6 +146,34 @@ const beginsAnything = (p: string) => [...WIDE, ...NARROW].some(([re]) => re.tes
 /* ---------- who is still about ---------- */
 
 const PERSON = /^\[(?:DOSSIER [A-Z]|CONDITIONAL ABILITY LAYER|DEEP RECORD|CANON PROGRESSION PATH|BEHAVIOR BANK|BOND KEY|PAIR|PAIR MEMORY|ARC EVOLUTION)\]/;
+/** What the host leaves out when it looks for trigger words. */
+const unhidden = (s: string) => s.replace(/!--WI_EXCLUDE_START--![\s\S]*?(?:!--WI_EXCLUDE_END--!|$)/g, " ");
+
+const compiled = new Map<string, RegExp | null>();
+function pattern(key: string, e: Entry): RegExp | null {
+  const flags = e.case_sensitive ? "" : "i", id = `${flags}|${e.use_regex}|${key}`;
+  let re = compiled.get(id);
+  if (re === undefined) {
+    try { re = new RegExp(e.use_regex ? key : key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), flags); } catch { re = null; }
+    compiled.set(id, re);
+  }
+  return re;
+}
+/** Whether the page's trigger words are in these messages, by the host's own rules. A key it can't read counts as a yes. */
+export function wakes(e: Entry, texts: string[]): boolean {
+  const hit = (k: string) => { const re = pattern(k, e); return !re || texts.some((t) => re.test(t)); };
+  const keys = e.key.filter(Boolean), more = e.keysecondary.filter(Boolean);
+  if (!keys.some(hit)) return false;
+  if (!e.selective || !more.length) return true;
+  switch (e.selective_logic) {
+    case 0: return more.every(hit);
+    case 1: return !more.some(hit);
+    case 2: return more.some(hit);
+    case 3: return !more.every(hit);
+    default: return true;
+  }
+}
+
 /* ---------- a header that broke ---------- */
 
 const TOKEN = /\bNS-(?:ARC-(?:0[1-9]|1\d|20)|SANDBOX|HIST-[1-3]|FILM-RTN)\b/;
@@ -191,22 +226,22 @@ export function choosePages(entries: readonly Entry[], messages: readonly Said[]
   const last = headed(messages);
   if (!last) return null;
   const { at, head, token, broken } = last, out: Choice = { disabled: [], forced: [], mutated: [], spared: 0 };
-  const newest = messages.at(-1)!, chat = scanOf(messages);
-  // What SillyTavern would have found, had the last header's token been right.
-  const mended = broken ? messages.map((m, i) => (i === at ? { ...m, content: mend(tidy(m.content), head.raw, token) } : m)) : messages, fixed = broken ? scanOf(mended) : chat;
+  const texts = messages.map((m) => unhidden(m.content)), newest = messages.at(-1)!;
+  // What the host would have found, had the last header's token been right.
+  const fixed = broken ? texts.map((t, i) => (i === at ? unhidden(mend(tidy(messages[i]!.content), head.raw, token)) : t)) : texts;
   // Everything since the last header: if a reply had none, whoever was there before it still is.
-  const now = scanOf(mended.slice(at)), silent = messages.slice(at + 1).some((m) => !m.is_user) && !(newest.is_user && OOC.test(newest.content));
-  const restored = token && (broken || silent) ? scanOf([{ ...messages[at]!, content: broken ? mend(head.raw, head.raw, token) : head.raw }, ...(newest.is_user ? [newest] : [])]) : null;
+  const now = fixed.slice(at), silent = messages.slice(at + 1).some((m) => !m.is_user) && !(newest.is_user && OOC.test(newest.content));
+  const restored = token && (broken || silent) ? [unhidden(broken ? mend(head.raw, head.raw, token) : head.raw), newest.is_user ? texts.at(-1)! : ""] : null;
   const arc = Number(placeOf(token, head.chapter)?.arc.match(/NS-ARC-(\d\d)/)?.[1] ?? 0);
   const spoken = arc ? [head.raw, ...messages.slice(-6).map((m) => pastHeader(m.content))].join("\n") : "";
   const whose = (e: Entry) => e.comment.replace(/^\[[^\]]*\][ \t]*/, "").split(" — ")[0]!.trim();
   const people: Entry[] = [];
   for (const e of entries) {
     if (e.disabled || e.constant) continue;
-    const person = PERSON.test(e.comment), deep = e.scan_depth ?? depth;
-    const loads = chat.wakes(e, deep), should = broken ? fixed.wakes(e, deep) : loads;
-    if (loads && (!should || (person && !now.wakes(e)))) { out.disabled.push(e.id); out.spared += e.content.length; continue; }
-    const back = !loads && !!restored && !e.delay_until_recursion && !(e.use_probability && e.probability < 100) && !e.cooldown && (person ? now.wakes(e) : should || restored.wakes(e));
+    const person = PERSON.test(e.comment), deep = e.scan_depth ?? depth, seen = (all: string[]) => wakes(e, deep === null ? all : deep > 0 ? all.slice(-deep) : []);
+    const loads = seen(texts), should = broken ? seen(fixed) : loads;
+    if (loads && (!should || (person && !wakes(e, now)))) { out.disabled.push(e.id); out.spared += e.content.length; continue; }
+    const back = !loads && !!restored && !e.delay_until_recursion && !(e.use_probability && e.probability < 100) && !e.cooldown && (person ? wakes(e, now) : should || wakes(e, restored));
     if (back) out.forced.push(e.id);
     if (person && arc && (loads || back) && LIFE.test(e.comment)) people.push(e);
   }

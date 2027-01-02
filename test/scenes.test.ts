@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import events from "../src/data/events.json";
-import { chapterAhead, playedScenes } from "../src/frontend/chapter";
+import { comingUp, happened } from "../src/frontend/events";
 import { buildView, fold } from "../src/shared/engine";
+import { ALL_ON } from "../src/shared/features";
 import { buildSave, RESUME } from "../src/shared/save";
 import { chapterNow, CHAPTERS, pageNow, pageOf, renderScenes, withScenes } from "../src/shared/scenes";
-import { knownOf, playerState, worldOf } from "../src/shared/world";
+import { arcName, knownOf, playerState, worldOf } from "../src/shared/world";
 import { msgs, reply, START, type H } from "./fixtures";
 
 interface W extends H { ch?: string; arc?: string; quests?: string; branch?: string }
@@ -14,7 +15,7 @@ const run = (...t: string[]) => fold(msgs(START, ...t.flatMap((x, i) => (i ? ["g
 type S = ReturnType<typeof run>;
 const note = (s: S, loaded = true) => renderScenes(s, worldOf(s), () => loaded);
 const now = (s: S, o: Parameters<typeof chapterNow>[2] = {}) => chapterNow(s, worldOf(s), o);
-/** World events, and the scenes in them. */
+/** Events, and the scenes in them. */
 const heard = (s: S) => withScenes(knownOf(s).events, s);
 const played = (s: S, code = "7101104") => heard(s).find((x) => x.code === `#${code}`)?.scenes ?? [];
 const over = (s: S) => s.beats.map((b) => [b.chapter, b.beat, b.note]);
@@ -160,20 +161,20 @@ describe("the player's page", () => {
     expect(played(there, AWAY.codes[0])).toEqual([{ chapter: AWAY.label, name: AWAY.beats[i]!.name, note: "Sora hears the plan", gone: false }]);
     // Without a quest of theirs in the chapter, it has a line of its own, by day.
     const passing = heard(run(at({ ch: AWAY.label, arc: ARC(AWAY.chapter), quests: "none" }, [`#${AWAY.codes[0]}: ADVANCED (${AWAY.beats[i]!.name}: Sora hears the plan)`])));
-    expect(passing[0]).toEqual({ kind: "lived", day: 3, title: AWAY.beats[i]!.name, text: "Sora hears the plan", tag: "" });
+    expect(passing[0]).toEqual({ kind: "lived", day: 3, title: AWAY.beats[i]!.name, text: "Sora hears the plan", tag: "", arc: arcName(ARC(AWAY.chapter)) });
   });
-  const inWindow = (s: S, o: Parameters<typeof chapterNow>[2] = {}) => { const m = [{ view: buildView(playerState(s)), chapter: now(s, o), settings: { spoilers: !!o?.spoilers } }, { open: {} }] as unknown as Parameters<typeof chapterAhead>; return { ...chapterAhead(...m), events: heard(s).map((x) => playedScenes(x, m[1])).join("") }; };
+  const inWindow = (s: S, o: Parameters<typeof chapterNow>[2] = {}) => { const m = [{ view: buildView(playerState(s)), known: { ...knownOf(s), events: heard(s) }, chapter: now(s, o), settings: { ...ALL_ON, spoilers: !!o?.spoilers } }, { open: {}, heard: "", filter: "" }] as unknown as Parameters<typeof comingUp>; return { ahead: comingUp(...m), events: happened(...m) }; };
   test("played scenes stand under their quest, in place of its latest line", () => {
     const s = run(at({}, ["#7101104: ADVANCED (Rooftop Introductions: Sora speaks last)", "#7101104: ADVANCED (The Real Test: never came, Kakashi was called away)"])), quest = heard(s)[0]!;
     expect(quest).toMatchObject({ kind: "now", code: "#7101104" });
     expect(quest.latest).toBeUndefined();
     expect(quest.scenes).toEqual([{ chapter: "4", name: "Rooftop Introductions", note: "Sora speaks last", gone: false }, { chapter: "4", name: "The Real Test", note: "Kakashi was called away", gone: true }]);
-    const { rows, doors, events } = inWindow(s);
+    const { ahead, events } = inWindow(s);
     expect(events).toContain("Sora speaks last");
     expect(events).toContain("Never happened");
-    expect(rows).toContain("Chapter 4, scene 4 of 4.");
-    expect(rows).toContain('data-act="doors"');
-    expect(rows + doors + events).not.toContain("Two Bells");
+    expect(ahead).toContain("<b>Chapter 4</b><span>Scene 4 of 4</span>");
+    expect(ahead).toContain('data-act="doors"');
+    expect(ahead + events).not.toContain("Two Bells");
     // What the ledger says of the quest beside its scenes stays.
     expect(heard(run(at({}, ["#7101104: ADVANCED (The Eraser: it lands)"]), at({}, ["#7101104: ADVANCED (Naruto is tied to the post)"])))[0]).toMatchObject({ latest: "Naruto is tied to the post", scenes: [{ name: "The Eraser" }] });
   });
@@ -190,7 +191,7 @@ describe("the player's page", () => {
     const s = run(at()), ways = now(s, { opened: new Set(["doors:4"]) })!.doors!;
     expect(ways[0]).toBe("the fourth person in the waiting room");
     expect(now(s, { opened: new Set(["doors:5"]) })!.doors).toBeNull();
-    expect(inWindow(s, { opened: new Set(["doors:4"]) }).doors).toContain("I look for a way in: the fourth person in the waiting room.");
+    expect(inWindow(s, { opened: new Set(["doors:4"]) }).ahead).toContain("I look for a way in: the fourth person in the waiting room.");
     const all = now(s, { spoilers: true })!;
     expect([all.names, all.doors!.length]).toEqual([pageOf(4)!.beats.map((b) => b.name), ways.length]);
     for (const p of ALL) for (const d of now(run(at({ ch: p.label, arc: ARC(p.chapter) })), { spoilers: true })!.doors!) expect([p.chapter, d.length > 3, d.includes("{{")]).toEqual([p.chapter, true, false]);
@@ -198,17 +199,17 @@ describe("the player's page", () => {
   test("earlier chapters are folded, and so is a finished quest", () => {
     const five = pageOf(5)!.beats[0]!.name, s = run(at({}, ["#7101104: ADVANCED (The Eraser: it lands)"]), at({ ch: "5" }, [`#7101104: ADVANCED (${five}: he runs)`]));
     expect(played(s).map((x) => [x.chapter, x.note])).toEqual([["4", "It lands"], ["5", "He runs"]]);
-    expect(inWindow(s).events).toMatch(/<summary>1 earlier scene<\/summary>.*Chapter 4.*It lands.*<\/details>.*Chapter 5.*He runs/);
+    expect(inWindow(s).events).toMatch(/Chapter 5.*He runs.*<summary>1 earlier scene<\/summary>.*Chapter 4.*It lands.*<\/details>/);
     const done = run(at({}, ["#7101104: ADVANCED (The Eraser: it lands)"]), at({ ch: "9", quests: "none" }, ["#7101104: ADVANCED → CLOSED (they pass)"]));
-    expect(inWindow(done).events).toMatch(/<summary>1 scene<\/summary>.*It lands.*<\/details>$/);
+    expect(inWindow(done).events).toMatch(/<summary>Quest finished · 1 scene<\/summary>.*It lands.*<\/details>/);
     // Nothing is said twice when a scene was the last word on it.
     const quiet = run(at({}, ["#7101104: ADVANCED (The Eraser: it lands)", "#7101104: ADVANCED → CLOSED (Rooftop Introductions: Sora speaks last)"]), at({ ch: "9", quests: "none" }));
     expect(heard(quiet).find((x) => x.code === "#7101104")!.text).toBe("");
-    expect(inWindow(quiet).events).toMatch(/<summary>1 earlier scene<\/summary>.*It lands.*<\/details>.*Sora speaks last/);
+    expect(inWindow(quiet).events).toMatch(/<summary>Quest finished · 2 scenes<\/summary>.*It lands.*Sora speaks last.*<\/details>/);
   });
   test("the chapter's end, and a chapter that goes by without the character, say so", () => {
-    expect(inWindow(run(at({}, pageOf(4)!.beats.map((b) => `#7101104: ADVANCED (${b.name}: done)`)))).rows).toContain("Chapter 4 is over.");
-    expect(inWindow(run(at({ quests: "none" }))).rows).toContain("Sora isn&#39;t part of it so far.");
+    expect(inWindow(run(at({}, pageOf(4)!.beats.map((b) => `#7101104: ADVANCED (${b.name}: done)`)))).ahead).toContain("<b>Chapter 4</b><span>Over</span>");
+    expect(inWindow(run(at({ quests: "none" }))).ahead).toContain("Sora isn't part of it so far.");
   });
 });
 

@@ -211,7 +211,7 @@ describe("what reaches the character", () => {
   test("their own quests are theirs, with how they ended", () => {
     const s = run(at({ day: 3, quests: BELL }), at({ day: 4, ch: "9" }, ["#7101104: OPEN → CLOSED (they shared their lunch)"]));
     expect(knownOf(run(at({ day: 3, quests: BELL }))).events[0]).toMatchObject({ kind: "now", title: "Kakashi's Survival Bell Test", tag: "Open" });
-    expect(knownOf(s).events).toContainEqual({ kind: "lived", day: 4, title: "Kakashi's Survival Bell Test", text: "They shared their lunch", tag: "Closed", code: "#7101104" });
+    expect(knownOf(s).events).toContainEqual({ kind: "lived", day: 4, title: "Kakashi's Survival Bell Test", text: "They shared their lunch", tag: "Closed", code: "#7101104", arc: "Prologue — Land of Waves" });
     expect(talk(s)).not.toContain("has passed a genin squad");
   });
   test("ledger entries show only when the character could know", () => {
@@ -273,7 +273,7 @@ describe("saves", () => {
     expect(["7103105", "7103106", "7103103", "7103102", "7102112"].map((c) => status(s, c))).toEqual(["changed", "blocked", "now", "now", "done"]);
     expect(worldOf(s).branches.map((b) => b.code)).toEqual(["9103105"]);
     expect(renderWorld(s)).toContain("(ledger: OPEN, Asuma is on his way)");
-    expect(knownOf(s).events.filter((e) => e.kind === "word")).toEqual([{ kind: "word", day: 50, title: "The Kazekage is an impostor", text: "The mask slips", tag: "Saw it" }]);
+    expect(knownOf(s).events.filter((e) => e.kind === "word")).toEqual([{ kind: "word", day: 50, title: "The Kazekage is an impostor", text: "The mask slips", tag: "Saw it", arc: "Konoha Crush" }]);
     expect(page(s)).not.toMatch(/Danz|Kabuto|Asuma|Enma/);
   });
 });

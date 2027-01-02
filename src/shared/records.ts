@@ -30,8 +30,52 @@ export function parseRecord(item: string): LedgerRecord | null {
   if ((m = item.match(/^NPC[ \t]+\[?([^:\]]+)\]?:[ \t]*(.+)$/))) return make("person", bare(m[1]!), "", m[2]!);
   if ((m = item.match(/^Contract:[ \t]*(.+?)[ \t]+((?:Unknown|Tolerated|Recogni[sz]ed|Trusted|Honou?red)\b.*)$/i))) return make("contract", bare(m[1]!), "", m[2]!);
   if ((m = item.match(/^Bloodline:[ \t]*(\S+)[ \t]+(.+)$/i))) return make("bloodline", bare(m[1]!), "", m[2]!);
-  if ((m = item.match(/^(?:Bingo Book|Bounty):?[ \t]+\[?([^:\]]+)\]?:[ \t]*(.+)$/i))) { const r = make("bounty", bare(m[1]!), "", m[2]!); return r && { ...r, open: r.open && !STRUCK.test(r.state) }; }
+  return bountyOf(item);
+}
+
+const NAMED = String.raw`(?!Day\b)\p{Lu}[\p{L}'’-]*(?: (?!Day\b)\p{Lu}[\p{L}'’-]*)*`;
+/** A price in ryō. */
+export const PRICE = /(\d[\d,. ]*\d|\d)[ \t]*(million|thousand|k\b|m\b)?[ \t]*ry[oō]/i;
+const PAID_FIRST = new RegExp(`^Bounty:?\\s+(?:none\\s*→\\s*)?(\\d[^(]*?ry[oō])\\s+(?:each\\s+)?(?:on|for)\\s+(${NAMED})(.*)$`, "u");
+const NAME_FIRST = new RegExp(`^(${NAMED}?)(?:['’]s)? (?:[Bb]ounty|Bingo Book(?: entry| page)?):\\s*(.+)$`, "u");
+const NO_COLON = new RegExp(`^Bounty:?\\s+(?!(?:None|Paid|Collected|Claimed|Offered|New|Nothing|[SABCDE]-(?:rank|class))\\b)(${NAMED})\\s*[,—–-]?\\s+(?=.*\\d)(.+)$`, "u");
+/**
+ * An entry of the Bingo Book, in the form the tracker asks for or the ones an
+ * AI makes up: "Bounty on Sora: 5,000,000 ryō (Konoha)". Without a name it is
+ * the player's own, and `id` stays empty.
+ */
+function bountyOf(item: string): LedgerRecord | null {
+  let payer = "";
+  const text = item.replace(/^(?:Bingo Book|Bount(?:y|ies))(?: (?:entry|page|listing|poster))?(?: \(([^)]*)\))?(?=[\s:])/i, (_, by?: string) => { payer = by ?? ""; return "Bounty"; })
+    .replace(/^(\p{Lu}[\p{L}' ’-]*?)(?:['’]s)? [Bb]ounty (?=(?:placed |put |set |posted )?on )/u, (_, by: string) => { payer = /^(?:an?|the|new)$/i.test(by) ? "" : by; return "Bounty "; })
+    .replace(/^Bounty:? (?:(?:placed|put|set|posted) )?(?:on|for|against) /i, "Bounty ");
+  const ryo = (state: string) => (PRICE.test(state) ? state : state.replace(/\d[\d,.]*(?:[ \t]*(?:million|thousand)\b|(?<=\d[\d,.]{3,}))/i, "$& ryō"));
+  const entry = (id: string, state: string): LedgerRecord | null => {
+    const r = make("bounty", bare(id), "", ryo(state));
+    return r && { ...r, open: r.open && !STRUCK.test(r.state), cause: payer && !/\bby:/i.test(r.cause) ? [r.cause, `By: ${payer}`].filter(Boolean).join("; ") : r.cause };
+  };
+  let m: RegExpMatchArray | null;
+  if ((m = text.match(/^Bounty:?[ \t]+\[?([^:\]→(]+)\]?:[ \t]*(.+)$/))) return entry(m[1]!, m[2]!);
+  if ((m = text.match(PAID_FIRST))) return entry(m[2]!, m[1]! + m[3]!);
+  if ((m = text.match(NAME_FIRST) ?? text.match(NO_COLON))) return entry(m[1]!, m[2]!);
+  if ((m = text.match(/^Bounty:[ \t]*(.+)$/)) && PRICE.test(ryo(m[1]!))) return entry("", m[1]!);
   return null;
+}
+
+const WANTED = /\bbount(?:y|ies)\b(?! hunt)|\bbingo book\b|\bprice on (?:\S+ )?heads?\b/i, MONEY = new RegExp(`${PRICE.source}|\\b(?:million|thousand) ry[oō]`, "i");
+const ON_SOMEBODY = /\b(?:[Bb]ount(?:y|ies)|[Pp]rices?)\b[^.!?\n]{0,40}\bon (?:you|your|his|her|their|all|each|every|\p{Lu}\p{L}*)(?!\p{L})/u;
+/** How far apart the bounty and the sum may stand. */
+const NEAR = 160;
+/** What a reply says about a price on somebody, in its own words. */
+export function pricesIn(prose: string): string[] {
+  return prose.split(/\n+/).flatMap((par) => {
+    const word = WANTED.exec(par), sums = word ? [...par.matchAll(new RegExp(MONEY.source, "gi"))].filter((x) => Math.abs(x.index - word.index) < NEAR) : [], put = ON_SOMEBODY.exec(par);
+    const hits = word && sums[0] ? [word, sums[0]] : put ? [put] : [];
+    if (!hits.length) return [];
+    const from = Math.min(...hits.map((x) => x.index)), to = Math.max(...hits.map((x) => x.index + x[0].length));
+    const start = [...par.slice(0, from).matchAll(/[.!?]["”’']?\s+/g)].at(-1), end = /[.!?]/.exec(par.slice(to));
+    return [cut(clean(par.slice(start ? start.index + start[0].length : 0, end ? to + end.index + 1 : undefined)).replace(/^["“”*]+|["“”*]+$/g, ""), 240)];
+  });
 }
 
 const LABEL = /(?:^|[;|,.]\s*)(task|objective|client|where|destination|route|due|deadline|pay|payout|reward|squad|team)\s*:\s*/gi;
@@ -82,6 +126,47 @@ export function contractEntries(entries: string[]): Array<LedgerRecord | null> {
 /** Changes on one ledger line. The separator is " · ". */
 export const splitLedger = (text: string) => tidy(text).split(" · ").map(clean).filter(Boolean);
 
+const GONE = /\b(?:dead|died|killed|slain|deceased|executed)\b/i, NOT_GONE = /\b(?:not|never|nearly|almost|believed|presumed|thought|left for)\s+(?:be\s+)?(?:dead|died|killed|slain|deceased|executed)\b/i;
+/** Whether the ledger's line on somebody says they are dead. */
+export const isGone = (state: string) => GONE.test(state) && !NOT_GONE.test(state);
+
+const NAMES = new RegExp(`^${NAMED}(?:(?:, and |, | and | & )${NAMED})*`, "u"), EACH = new RegExp(NAMED, "gu");
+/** What follows a name when the entry says outright that they died. "killed Zabuza" is about somebody else. */
+const DIED = /^[\s:,(—–-]*(?:(?:is|are|was|were|has|have|had|both|all) )*(?:dead|died|slain|deceased|perished|fell in battle|(?:executed|murdered|killed)(?=\s*(?:$|[.,;:()—–-])| (?:by|in|at|on|during|when|while|for|with|as|near|outside|protecting|defending|saving|before|after|Day)\b))(?!\p{L}| (?:down|out|away|tired|set|drunk|last|asleep|serious|silent|ahead|even|certain)\b| (?:in|by) canon\b)/u;
+const LIVES = /\b(?:lives?|living|alive|surviv\w*|spared|saved|still)\b|\b(?:canon|the books?|the manga)(?: had| has| would have)? (?:kill|buri|end)/i;
+const NOBODY = /^(?:nobody|none|no|everyone|everybody|all|neither|both)\b/i;
+/**
+ * The dead in a save's "Deaths and survivals". The card lists who died in
+ * play, with the Day and how, then who lives although the books killed them.
+ * So a bare "Ino Yamanaka (Day 20, a stray kunai)" is a death, until the list
+ * gets to the survivors. Outside such a `list` somebody has to say so.
+ */
+function deathsIn(entries: string[], list = true): LedgerRecord[] {
+  const out: LedgerRecord[] = [];
+  let living = false;
+  for (const part of entries.flatMap((x) => x.split(/(?<=\)),\s*(?=\p{Lu})|\.\s+(?=\p{Lu})/u))) {
+    const label = part.match(/^(?:(deaths?|died|dead|killed)|surviv\w*|alive|lives?|living|spared)[^:;(]{0,30}:\s*/i);
+    if (label) living = !label[1];
+    const text = label ? part.slice(label[0].length) : part, who = NOBODY.test(text) ? null : text.match(NAMES)?.[0];
+    if (!who) continue;
+    const rest = text.slice(who.length), died = DIED.test(rest);
+    if (!died && LIVES.test(rest)) living = true;
+    const bareName = label ? /^\s*(?:$|[:,(—–-])/.test(rest) : list && /^\s*[:,(—–-].*\bDay \d/.test(rest);
+    if (!died && (living || !bareName)) continue;
+    const cause = clean(rest.replace(/^[\s:,(—–-]+/, "").replace(/^dead\b[\s:,(—–-]*/, "").replace(/[\s).]+$/, ""));
+    for (const [name] of who.matchAll(EACH)) out.push({ ...make("person", name, "", "dead")!, cause });
+  }
+  return out;
+}
+
+const STATED = new RegExp(`^(${NAMED}):\\s*(.+)$`, "u");
+/** Who a ledger entry of any other form says has died: "Zabuza died on the bridge", or in the cause of a story quest or a branch, "(Haku lives, Zabuza dead)". */
+export function deathsSaid(item: string): LedgerRecord[] {
+  const cause = /^#[79]\d{6}/.test(item) ? change(item).cause : "", said = cause ? null : STATED.exec(item), now = said && change(said[2]!);
+  const all = cause ? deathsIn([cause, ...cause.split(/[,;]\s*/)], false) : now && isGone(now.state) ? [{ ...make("person", bare(said[1]!), "", "dead")!, cause: now.cause }] : deathsIn([item], false);
+  return all.filter((r, i) => all.findIndex((x) => x.key === r.key) === i);
+}
+
 /** Records held in a full save's operational state. */
 export function saveRecords(save: string): LedgerRecord[] {
   const text = tidy(save);
@@ -127,6 +212,7 @@ export function saveRecords(save: string): LedgerRecord[] {
     const m = x.match(/^([^:|]+):[ \t]*(.+)$/);
     if (m) add(make("person", bare(m[1]!), "", m[2]!.split("|").map(clean).filter(Boolean).slice(0, 2).join(", ")));
   }
+  for (const r of deathsIn(field("Deaths and survivals"))) if (!out.some((x) => x.key === r.key && isGone(x.state))) add(r);
   return out;
 }
 

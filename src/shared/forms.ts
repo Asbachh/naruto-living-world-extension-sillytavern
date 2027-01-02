@@ -1,4 +1,5 @@
-import { NOT_BEAST, NOT_NOW, type Powers } from "./powers";
+import { NOT_BEAST, NOT_NOW, powersOf, shownEyes, type Powers } from "./powers";
+import type { Header } from "./types";
 
 /**
  * Forms someone is in right now, such as an open Sharingan or a fox's cloak, read
@@ -54,4 +55,16 @@ export function formsOn(p: Powers): string[] {
     sage ? (sage.kind === "sixpaths" ? "Six Paths Sage Mode" : "Sage Mode") : ten && beast?.form === "sage" ? "Six Paths Mode" : "",
     seal ? `Cursed Seal Lv ${seal.level}` : "", p.gates > 2 ? "Eight Gates" : "",
   ].filter(Boolean);
+}
+
+const EYE_FORMS = ["rinnegan", "mangekyo", "sharingan", "byakugan"];
+/** What is on right now, for the player to read: "Sharingan (2 tomoe)", "Gate 3", "Version 2, 3 tails". An eye counts only while the header says it's open. */
+export function formsNow(h: Header): string[] {
+  const p = powersOf(h), { beast, sage, seal } = p, said = formsIn([...h.flags, ...h.statuses.map((x) => `${x.name} ${x.detail}`.trim())]);
+  const open = said.some((x) => EYE_FORMS.includes(x)) ? shownEyes(p).map((e) => [e.name.replace(/^./, (c) => c.toUpperCase()), e.tomoe && !/tomoe/i.test(e.name) && `(${e.tomoe} tomoe)`].filter(Boolean).join(" ")) : [];
+  const worn = formsOn({ ...p, sage: null, seal: null, gates: 0 })[0] ?? "";
+  return [...new Set([
+    ...open, worn && [worn, beast?.out && `${beast.out} tail${beast.out === 1 ? "" : "s"}`].filter(Boolean).join(", "),
+    sage ? (sage.kind === "sixpaths" ? "Six Paths Sage Mode" : "Sage Mode") : "", ...p.modes, seal ? `Cursed Seal level ${seal.level}` : "", p.gates ? `Gate ${p.gates}` : "",
+  ].filter(Boolean) as string[])];
 }

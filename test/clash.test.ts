@@ -57,15 +57,18 @@ describe("clash", () => {
     expect(paceOf(j(9), h, 4.5)).toBe(0);
     expect(paceOf({ stage: "Usable", seals: "" }, h)).toBeNull();
     expect(paceOf({ stage: "Unstable", seals: "none" }, raw)).toBe(0);
+    const wind = (rank: string, of: "C" | "B" | "A" | "S", stage: "Usable" | "Mastered" = "Usable") => paceOf({ ...j(9, stage), name: "x", nature: "Wind Release", kind: "Ninjutsu", rank: of }, { ...h!, styles: [{ name: "Wind", rank: rank as "Master", progress: 0 }] });
+    expect([wind("Adept", "C"), wind("Skilled", "C"), wind("Expert", "C"), wind("Master", "B"), wind("Master", "A"), wind("Kami", "A"), wind("Kami", "S")]).toEqual([2, 2, 1, 1, 2, 1, 2]);
+    expect(wind("Expert", "C", "Mastered")).toBe(1);
     expect(sealsOf("Ox, Rabbit, Monkey or Monkey, Dragon")).toEqual(["Ox", "Rabbit", "Monkey"]);
   });
   test("Use writes the seals in Hand Seal Mode, except for what needs none", () => {
     const h = parseHeader(header({ modes: "Hand Seal Mode" })), plain = parseHeader(header());
     const j = { name: "Gale Palm", seals: "Snake, Ram", stage: "Usable" as const, kind: "Ninjutsu" };
-    expect(castText(j, plain)).toBe("I use Gale Palm.");
-    expect(castText(j, h)).toBe("I form Snake → Ram and use Gale Palm.");
-    expect(castText({ ...j, stage: "Mastered" }, h)).toBe("I use Gale Palm.");
-    expect(castText(j, h, " to meet it")).toBe("I form Snake → Ram and use Gale Palm to meet it.");
+    expect(castText(j, plain)).toBe("I use the jutsu Gale Palm."); // the word "jutsu" is what brings up the card's casting rules
+    expect(castText(j, h)).toBe("I form Snake → Ram and use the jutsu Gale Palm.");
+    expect(castText({ ...j, stage: "Mastered" }, h)).toBe("I use the jutsu Gale Palm.");
+    expect(castText(j, h, " to meet it")).toBe("I form Snake → Ram and use the jutsu Gale Palm to meet it.");
     expect([sealsMissing(j, h), sealsMissing({ ...j, seals: "" }, h), sealsMissing({ ...j, seals: "" }, plain), sealsMissing({ ...j, seals: "none" }, h), sealsMissing({ ...j, seals: "", kind: "Taijutsu" }, h)]).toEqual([false, true, false, false, false]);
   });
   test("illusions, clones, healing and getaways don't meet a technique", () => {

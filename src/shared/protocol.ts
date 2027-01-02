@@ -1,28 +1,25 @@
 import type { Atlas } from "./atlas";
 import type { BingoBook } from "./bingo";
 import type { CatalogEntry } from "./catalog";
-import type { Craft } from "./crafts";
 import type { TrackerView } from "./engine";
-import type { Looks, PowerLook } from "./looks";
 import type { Fates } from "./fates";
 import type { Databook } from "./people";
 import type { ChapterNow } from "./scenes";
 import type { Known } from "./world";
 import type { ManualEdit, SaveMeta, Settings } from "./types";
 
-/** What Smart pages did for the last prompt. */
-export interface PagesNote { last: { /** Characters left out. */ spared: number; /** Pages a broken header had lost. */ back: number } | null }
+/** Whether Smart pages can work here, and what it did for the last prompt. */
+export interface PagesNote { ready: "yes" | "permission" | "update"; last: { /** Characters left out. */ spared: number; /** Pages a broken header had lost. */ back: number } | null }
+
+/** The picture of the persona in use, as an address the window can show, and whether we may look it up. */
+export interface PersonaPicture { allowed: boolean; picture: string | null }
 
 export type FrontendToBackend =
-  | { type: "nlw:get"; chatId: string; turn?: number }
+  | { type: "nlw:get"; chatId: string; turn?: number; /** The chat's card goes by the Naruto card's name. */ named?: boolean }
   | { type: "nlw:settings"; chatId: string | null; patch: Partial<Settings> }
   /** Edits made by hand, applied after the latest message. */
   | { type: "nlw:edit"; chatId: string; lines: string[] }
   | { type: "nlw:undo"; chatId: string; id: string }
-  /** How a power of the character on screen is drawn. Null goes back to automatic. */
-  | { type: "nlw:look"; chatId: string; key: string; look: PowerLook | null; turn?: number }
-  /** A power the player made. Without an id it is new; null deletes it. */
-  | { type: "nlw:craft"; chatId: string; id?: string; craft: Omit<Craft, "id"> | null; turn?: number }
   /** Break the nth seal on somebody's page. */
   | { type: "nlw:seal"; chatId: string; name: string; slip: number; turn?: number }
   /** Break the seal on where the player could step into the chapter. */
@@ -32,7 +29,7 @@ export type FrontendToBackend =
   | { type: "nlw:save.open"; id: string; use: "resume" | "copy" }
   | { type: "nlw:save.delete"; chatId: string; id: string }
   | { type: "nlw:search"; query: string }
-  /** What is in the portraits folder, and one picture that didn't load. */
+  /** What is in the portraits folder, and one picture from it, for a Lumiverse that can't serve the file. */
   | { type: "nlw:portraits" }
   | { type: "nlw:portrait"; path: string };
 
@@ -54,13 +51,13 @@ export type BackendToFrontend =
       bingo: BingoBook;
       /** Null if the player turned it off. */
       pages: PagesNote | null;
+      persona: PersonaPicture;
       settings: Settings; edits: ManualEdit[]; unused: string[]; saves: SaveMeta[];
-      /** Designs saved for the character in `view`. */
-      looks: Looks;
-      /** Powers the player made for them. */
-      crafts: Craft[];
     }
-  | { type: "nlw:changed"; chatId: string }
+  /** This chat is another bot's, so the window stays out of sight. */
+  | { type: "nlw:away"; chatId: string }
+  /** Null is whichever chat is open. */
+  | { type: "nlw:changed"; chatId: string | null }
   | { type: "nlw:save.text"; id: string; use: "resume" | "copy"; text: string }
   | { type: "nlw:found"; query: string; results: CatalogEntry[] }
   | { type: "nlw:portraits"; files: string[] }

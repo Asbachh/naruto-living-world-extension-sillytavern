@@ -1,3 +1,4 @@
+import { farAbove } from "./rules";
 import { RANKS, type Header, type Jutsu, type Rank, type Stage } from "./types";
 
 /** Two techniques meeting, by the card's JUTSU CLASH rule. */
@@ -52,12 +53,12 @@ export function sealsOf(seals: string): string[] | null {
 
 export const PACE = ["instant", "a breath", "several breaths", "a long weave"] as const;
 /** How long the seals take, as an index into PACE. `seals` is the Seals stat, known only in Dice Mode. */
-export function paceOf(j: Pick<Jutsu, "seals" | "stage">, h: Header | null, seals?: number): number | null {
+export function paceOf(j: Pick<Jutsu, "seals" | "stage"> & Partial<Pick<Jutsu, "name" | "nature" | "kind" | "rank">>, h: Header | null, seals?: number): number | null {
   const n = sealsOf(j.seals)?.length;
   if (n === undefined) return null;
   if (!n) return 0;
   const slow = j.stage === "Unstable" || !!h?.wounds.some((w) => w.tag === "Raw") || (!!h?.chakra?.max && h.chakra.now / h.chakra.max < 0.25);
-  const quick = (j.stage === "Mastered" ? 1 : 0) + ((seals ?? 0) >= 4.5 ? 2 : (seals ?? 0) >= 3.5 ? 1 : 0);
+  const quick = (j.stage === "Mastered" || farAbove(j, h) ? 1 : 0) + ((seals ?? 0) >= 4.5 ? 2 : (seals ?? 0) >= 3.5 ? 1 : 0);
   return Math.max(0, Math.min(3, (n <= 3 ? 0 : n <= 8 ? 1 : n <= 20 ? 2 : 3) + Number(slow) - quick));
 }
 
@@ -65,10 +66,10 @@ const handSeals = (h: Header | null) => /\bhand seal mode\b/i.test(h?.modes ?? "
 /** Hand Seal Mode wants a sequence for this technique, and none is recorded. */
 export const sealsMissing = (j: { seals: string; stage: Stage; kind: string }, h: Header | null) => handSeals(h) && j.stage !== "Mastered" && !sealsOf(j.seals) && !/taijutsu/i.test(j.kind);
 
-/** The line a Use button writes. In Hand Seal Mode anything below Mastered misfires without its sequence. */
+/** The line a Use button writes. The card brings up its casting rules by the word "jutsu". In Hand Seal Mode anything below Mastered misfires without its sequence. */
 export function castText(j: { name: string; seals: string; stage: Stage }, h: Header | null, tail = ""): string {
   const seals = handSeals(h) && j.stage !== "Mastered" ? sealsOf(j.seals) ?? [] : [];
-  return `I ${seals.length ? `form ${seals.join(" → ")} and ` : ""}use ${j.name}${tail}.`;
+  return `I ${seals.length ? `form ${seals.join(" → ")} and ` : ""}use the jutsu ${j.name}${tail}.`;
 }
 
 /* ---------- which techniques meet ---------- */

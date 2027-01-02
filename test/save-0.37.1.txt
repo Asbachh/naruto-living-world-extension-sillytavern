@@ -1,0 +1,31 @@
+===NARUTO_CAMPAIGN_SAVE===
+### WORLD STATE ###
+Day 31 | April 6 | 09:10 Morning
+◆ Land of Fire → Konohagakure → Hokage Tower
+Campaign Phase: Part I · Prologue — Land of Waves — Branch: Mist Renegades Spared / Defected #9101104 — active; divergent — Haku lives — Ripples: RP-03 wave, Mist hunters ask in Waves for a masked boy, Day 41
+Campaign Objective: Pass Kakashi's test and stay a genin (open)
+Chronology — Source Window: Chapter 4
+Identity: Sora Takahashi | Age 12 (DOB March 28 · Genin) | Nine-Tails jinchūriki | Missing-nin of Konohagakure — Allegiance: Konohagakure — Chakra: Genin · Refined | Wind · Fire
+Condition: [fatigue] · [injury: cut on left leg — Raw] — Equipment / Resources: kunai ×6, smoke bombs ×2, wire, Ryo: 1,200 — Bond / Party: Kakashi Hatake
+Vitals: HP 60/100 · Chakra 92/120
+Sheet — Stats: Nin 2 · Tai 2.5 · Gen 1 · Int 2 · Str 2 · Spd 2.5 · Sta 3 · Seals 2 (17/40) — Styles: Wind Adept 1/5 · Fire Adept 0/5 · Ninjutsu Adept 2/5 · Taijutsu Adept 3/5 — Signature: Summoning (C · 17 · Usable) · Substitution (E · 4)
+Threads — Current Scene: Kakashi Hatake, Sakura Haruno at the posts — Hooks: !--WI_EXCLUDE_START--! Iruka promised ramen !--WI_EXCLUDE_END--!
+Quests: Escort the Salt Merchant (C-rank mission) #8000004; The bell test | #7101104 (OPEN)
+LW_CURRENT: NS-ARC-01
+***
+OPERATIONAL STATE:
+- Sheet beyond the header: Summoning | C | 17 | Usable | seals: Boar, Dog, Bird, Monkey, Ram; Substitution | E | 4 | Usable | seals: Tiger, Boar, Ox, Dog, Snake; Paper Crane Messenger | D | 9 | Usable | seals: Ram, Bird | own work; Contracts: Toads — Recognised — none — none
+- Last moment: Kakashi Hatake, Sakura Haruno at the posts
+LEDGER LINES (later lines win):
+[LEDGER Day 30] Contract: Toads Unknown → Tolerated (signed the scroll in blood) · #8000004 ACCEPTED (Task: walk the salt cart to Tanzaku; Client: Old Genzo; Place: Tanzaku Quarters; Due: Day 34; Pay: 20,000 ryo) · Q-SORA-01: ACTIVE (teach Inari to throw a kunai)
+[LEDGER Day 31] R Kakashi→Sora: wary → trusts them (the bell test, Day 3) · Contract: Toads Tolerated → Recognised (fought beside Gamakichi) · Bounty: Sora Takahashi 5,000,000 ryo (left the village)
+<shinobi>
+JUTSU Summoning | C | kind Ninjutsu, Space–Time Ninjutsu | Usable | base 13 | seals Boar, Dog, Bird, Monkey, Ram
+JUTSU Substitution | E | kind Ninjutsu, General skill | Usable | base 3 | seals Tiger, Boar, Ox, Dog, Snake
+JUTSU Paper Crane Messenger | D | Usable | base 7 | seals Ram, Bird | from own work
+SEEN #7101104 30-31
+MET Kakashi Hatake 30-31 x2/2/2; Sakura Haruno 30-31 x2/2/0
+MISSION #8000004 Task: Walk the salt cart to Tanzaku; Client: Old Genzo Place: Tanzaku Quarters; Due: Day 34; Pay: 20,000 ryo
+ROAD #9101104 | NS-ARC-01 | Chapter 4
+</shinobi>
+===END_SAVE===

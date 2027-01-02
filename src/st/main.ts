@@ -1,15 +1,15 @@
-import { start } from "../backend";
+import "../backend";
 import { setup } from "../frontend";
 import { createBackendHost } from "./backend-host";
+import { isOurCard } from "./card";
 import type { LoreSettings, StContext, StEntry, StLore } from "./context";
 import { createWindowHost, type WindowHooks } from "./frontend-host";
 import type { StMessage } from "./messages";
 import { readSettings, writeSettings } from "./settings";
 import { before, check, fix, undo, type Change } from "./setup";
 import { closeBox, showBox } from "./setup-box";
+import { createPortraits } from "./portraits";
 import { createStore } from "./storage";
-
-export { loadPortraits } from "./portraits";
 
 /** The whole game. index.js loads this file only once a Naruto chat is open. */
 export interface Game {
@@ -24,14 +24,27 @@ export interface Game {
   restoreSettings(): Promise<void>;
 }
 /** Kept in SillyTavern's own settings, under this extension's name. */
-interface Kept { on?: boolean; left?: string; was?: Change; set?: Change }
+export interface Kept { on?: boolean; left?: string; was?: Change; set?: Change }
 
-export function create(st: () => StContext, lore: () => LoreSettings, kept: () => Kept, attach: (book: string) => Promise<void>): Game {
-  const openChat = () => { const c = st(); return c.groupId ? (c.chatId ? `group/${c.chatId}` : null) : c.chatId && c.characters[Number(c.characterId)] ? `${c.characters[Number(c.characterId)]!.avatar}/${c.chatId}` : null; };
-  const store = createStore(st, openChat);
+/** What index.js takes out of SillyTavern's own files. */
+export interface Given { st: () => StContext; lore: () => LoreSettings; kept: () => Kept; /** Makes a lorebook the open character's own. */ attach: (book: string) => Promise<void>; /** The picture file of the persona in use. */ persona: () => string }
+
+/** Where src/frontend.ts remembers how the window was left. */
+const UI_KEY = "shinobi_chronicle.ui.v1";
+/** Up to here SillyTavern shows its page for phones, where an open window would cover the chat. */
+const PHONE = 1000;
+function foldOnPhones(): void {
+  try { if (window.innerWidth <= PHONE && !localStorage.getItem(UI_KEY)) localStorage.setItem(UI_KEY, JSON.stringify({ collapsed: true })); } catch { /* private window */ }
+}
+
+export function create({ st, lore, kept, attach, persona }: Given): Game {
+  const openCard = () => { const c = st(); return c.groupId ? undefined : c.characters[Number(c.characterId)]; };
+  const openChat = () => { const c = st(); return c.groupId ? (c.chatId ? `group/${c.chatId}` : null) : c.chatId && openCard() ? `${openCard()!.avatar}/${c.chatId}` : null; };
+  // The window asks for the card's name and knows the bot by it. A renamed one goes by the name it came with.
+  const card = () => { const who = openCard(); return who ? { id: who.avatar, name: isOurCard(who) ? "Naruto RPG — The Living World" : who.name } : null; };
+  const store = createStore(st, openChat), portraits = createPortraits(st);
   let win: WindowHooks | null = null, shut: (() => void) | null = null;
-  const { host, hooks } = createBackendHost(st, openChat, lore, store, (msg) => win?.receive(msg));
-  start(host);
+  const hooks = createBackendHost(st, openChat, lore, store, portraits, persona, (msg) => win?.receive(msg));
 
   /* ---------- settings ---------- */
   const save = (change: Kept) => { Object.assign(kept(), change); st().saveSettingsDebounced(); };
@@ -79,6 +92,7 @@ export function create(st: () => StContext, lore: () => LoreSettings, kept: () =
     [["GENERATION_STOPPED"], () => hooks.ended()],
     [["WORLDINFO_ENTRIES_LOADED"], (all: StLore) => hooks.loreLoaded(all)],
     [["WORLD_INFO_ACTIVATED"], (pages: StEntry[]) => hooks.loreChosen(pages)],
+    [["PERSONA_CHANGED"], () => hooks.tell("PERSONA_CHANGED")],
     [["CHATCOMPLETION_SOURCE_CHANGED", "CHATCOMPLETION_MODEL_CHANGED", "OAI_PRESET_CHANGED_AFTER", "MAIN_API_CHANGED"], checkSoon],
   ];
   const each = (run: "on" | "removeListener") => { const { eventSource, eventTypes } = st(); for (const [names, fn] of events) for (const n of names) if (eventTypes[n]) eventSource[run](eventTypes[n]!, fn); };
@@ -87,7 +101,8 @@ export function create(st: () => StContext, lore: () => LoreSettings, kept: () =
   return {
     open() {
       if (win) return;
-      const w = createWindowHost(openChat, (msg) => hooks.receive(msg));
+      foldOnPhones();
+      const w = createWindowHost(openChat, card, portraits, (msg) => hooks.receive(msg));
       win = w.hooks;
       each("on");
       document.addEventListener("visibilitychange", onSight);

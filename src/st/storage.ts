@@ -1,22 +1,14 @@
-import { safeId } from "../backend";
-import { FOLDER } from "../shared/portraits";
-import type { BackendHost } from "./host";
 import type { StContext } from "./context";
 
 /**
  * Where things are kept. What belongs to one chat goes into that chat's own file, so it is copied, renamed and deleted with
  * it. Everything else is a small file on the SillyTavern server, so computer and phone share it.
  */
-export const KEY = "naruto_living_world";
+export const KEY = "naruto_living_world"; // from version 0.1, so that older chats and saves stay
+/** How src/backend.ts writes a chat into a file name. */
+const safeId = (id: string) => id.replace(/[^A-Za-z0-9_-]/g, "_");
 const PER_CHAT = /^(edits|seals)\/(.+)\.json$/;
 export const fileOf = (path: string) => `naruto-living-world_${path.replace(/[^A-Za-z0-9_.-]/g, "_")}`;
-
-const PEOPLE = "naruto-portraits", STAND_INS = "naruto-portraits-stand-ins";
-/** Where SillyTavern serves a picture that is "portraits/…" in here. */
-export function pictureUrl(path: string): string {
-  const name = path.slice(FOLDER.length + 1), stand = name.match(/^stand-ins\/(.+)$/)?.[1];
-  return `/user/images/${stand ? STAND_INS : PEOPLE}/${encodeURIComponent(stand ?? name)}`;
-}
 
 function base64(text: string): string {
   const bytes = new TextEncoder().encode(text);
@@ -25,7 +17,10 @@ function base64(text: string): string {
   return btoa(out);
 }
 
-export interface Store extends Pick<BackendHost, "userStorage" | "storage"> { /** Look again which files there are: another device may have made some. */ forget(): void }
+export interface Store {
+  userStorage: { getJson<T>(path: string, options: { fallback: T }): Promise<T>; setJson(path: string, value: unknown): Promise<void>; delete(path: string): Promise<void> };
+  /** Look again which files there are: another device may have made some. */ forget(): void;
+}
 export function createStore(st: () => StContext, openChat: () => string | null): Store {
   const there = new Map<string, Promise<boolean>>();
   const post = async (url: string, body: unknown) => fetch(url, { method: "POST", headers: st().getRequestHeaders(), body: JSON.stringify(body) });
@@ -80,19 +75,6 @@ export function createStore(st: () => StContext, openChat: () => string | null):
         const file = fileOf(path), r = await post("/api/files/delete", { path: `/user/files/${file}` });
         if (!r.ok && r.status !== 404) throw failed("delete that", r);
         there.set(file, Promise.resolve(false));
-      },
-    },
-    storage: {
-      async list(dir) {
-        if (dir !== FOLDER) return [];
-        // Listing a folder makes it, so ask first which there are.
-        const r = await post("/api/images/folders", {}), folders = r.ok ? ((await r.json()) as string[]) : [];
-        const inside = async (folder: string, as: string) => {
-          if (!folders.includes(folder)) return [];
-          const l = await post("/api/images/list", { folder, sortField: "name", sortOrder: "asc" });
-          return l.ok ? ((await l.json()) as string[]).map((f) => `${as}/${f}`) : [];
-        };
-        return (await Promise.all([inside(PEOPLE, FOLDER), inside(STAND_INS, `${FOLDER}/stand-ins`)])).flat();
       },
     },
   };

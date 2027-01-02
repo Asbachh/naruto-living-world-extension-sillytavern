@@ -1,7 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import type { BackendHost, LlmMessage } from "../src/st/host";
-import { leaveOff, render, renderHud, renderTabs, tabsOn, type StateMsg } from "../src/frontend/view";
+import type { LlmMessageDTO } from "lumiverse-spindle-types";
+import { leaveOff, renderSections, renderTabs, sectionsOf, tabsOn } from "../src/frontend/sections";
+import type { StateMsg, Ui } from "../src/frontend/ui";
+import { render, renderHud } from "../src/frontend/view";
 import { ALL_ON, FEATURES, isOn, type Feature } from "../src/shared/features";
 import { DEFAULT_SETTINGS } from "../src/shared/types";
 import { COMBAT, reply, START } from "./fixtures";
@@ -9,22 +11,35 @@ import { COMBAT, reply, START } from "./fixtures";
 type Handler = (payload: any, userId?: string) => any;
 let chat: Array<{ id: string; index_in_chat: number; content: string; is_user: boolean; swipe_id?: number; swipe_dates?: number[] }> = [];
 const storage = new Map<string, any>();
-/** The pictures in the player's portraits folder. */
-const disk = new Set<string>();
+/** What Lumiverse copied in from the repository. */
+const disk = new Map<string, Uint8Array>();
 const events = new Map<string, Handler>();
 const out: any[] = [];
-let interceptor: (m: LlmMessage[], ctx: any) => Promise<any>;
+let interceptor: (m: LlmMessageDTO[], ctx: any) => Promise<any>;
 let front: Handler;
-/** The hook on the lorebook. */
-let lore: (ctx: any) => Promise<any>;
+/** The hook on the lorebook. Like the real host, this one hands nothing over without the permission. */
+let lore: ((ctx: any) => Promise<any>) | null = null;
+const granted = new Set(["interceptor", "generation", "chats", "chat_mutation", "ui_panels", "personas", "images"]);
+/** The persona in use, by account, and the pictures Lumiverse keeps. */
+const personas = new Map<string, { name: string; image_id: string | null }>();
+const images = new Map<string, string>();
+const gate = (p: string) => { if (!granted.has(p)) throw new Error(`PERMISSION_DENIED: ${p}`); };
+let changed: Handler;
 let n = 0;
 
-const fake = {
-  uuid: { v4: async () => `id-${++n}` },
+(globalThis as any).spindle = {
+  host: { capabilities: { "uuid-v1": 1 } },
+  uuid: { v7: async () => `id-${++n}` },
   registerInterceptor: (h: any) => (interceptor = h),
-  registerWorldInfoInterceptor: (h: any) => (lore = h),
+  registerWorldInfoInterceptor: (h: any) => { if (granted.has("generation")) lore = h; },
+  permissions: { has: (p: string) => granted.has(p), onChanged: (h: Handler) => (changed = h) },
+  personas: { getActive: async (userId: string) => { gate("personas"); return personas.get(userId) ?? null; } },
+  images: { get: async (id: string, o: { specificity: string; userId: string }) => { gate("images"); return o.userId === "u" && images.has(id) ? { mime_type: images.get(id), url: `/api/v1/images/${id}?size=${o.specificity}` } : null; } },
   onFrontendMessage: (h: Handler) => (front = h),
-  storage: { list: async (dir: string) => [...disk].filter((p) => p.startsWith(`${dir}/`)) },
+  storage: {
+    list: async (dir: string) => [...disk.keys()].filter((p) => p.startsWith(`${dir}/`)),
+    readBinary: async (p: string) => { if (!disk.has(p)) throw new Error("ENOENT"); return disk.get(p)!; },
+  },
   sendToFrontend: (p: unknown) => out.push(structuredClone(p)),
   on: (e: string, h: Handler) => events.set(e, h),
   chat: { getMessages: async () => chat },
@@ -34,15 +49,17 @@ const fake = {
     setJson: async (p: string, v: unknown) => void storage.set(p, structuredClone(v)),
     delete: async (p: string) => void storage.delete(p),
   },
-} as unknown as BackendHost;
+};
 const setChat = (...t: string[]) => (chat = t.map((content, i) => ({ id: `m${i}`, index_in_chat: i, content, is_user: i % 2 === 0 })));
-const history = (): LlmMessage[] => [{ role: "system", content: "preset" }, ...chat.map((m) => ({ role: (m.is_user ? "user" : "assistant") as "user" | "assistant", content: m.content, __isChatHistory: true }))];
+const history = (): LlmMessageDTO[] => [{ role: "system", content: "preset" }, ...chat.map((m) => ({ role: (m.is_user ? "user" : "assistant") as "user" | "assistant", content: m.content, __isChatHistory: true }))];
 /** Who owns the chat the fake host serves. Like the real one, it reads the chat for anybody. */
 let owner = "u";
 const ctx = (x = {}) => ({ userId: "u", chatId: "c", ...x });
 const state = () => out.filter((m) => m.type === "nlw:state").at(-1);
+/** A reply of another bot built with the same kit: the same header, another world's token. */
+const other = (token: string) => reply({}, ["K-01 Asta: UNAWARE → TOLD (Yami)"]).replace("LW_CURRENT: NS-ARC-01", token).replace("Konohagakure", "Clover Kingdom");
 
-beforeAll(async () => (await import("../src/backend")).start(fake));
+beforeAll(async () => void (await import("../src/backend")));
 beforeEach(() => { storage.clear(); out.length = 0; });
 
 describe("backend", () => {
@@ -56,8 +73,8 @@ describe("backend", () => {
   });
   test("the chapter's page goes to the AI only if the bot didn't load it, and the window gets it sealed", async () => {
     setChat(START, reply({}, ["#7101103: ADVANCED (The Eraser: it lands)"]), "go");
-    const note = async (more: LlmMessage[] = []) => { const r = await interceptor([...more, ...history()], ctx()); return r.messages[r.breakdown[0].messageIndex].content as string; };
-    const book = (n: string): LlmMessage => ({ role: "system", content: `# SCENE STAGING: CH. ${n} — HATAKE KAKASHI!\nHOW TO STAGE IT: ...` });
+    const note = async (more: LlmMessageDTO[] = []) => { const r = await interceptor([...more, ...history()], ctx()); return r.messages[r.breakdown[0].messageIndex].content as string; };
+    const book = (n: string): LlmMessageDTO => ({ role: "system", content: `# SCENE STAGING: CH. ${n} — HATAKE KAKASHI!\nHOW TO STAGE IT: ...` });
     expect(await note()).toContain("# SCENE STAGING: CH. 4 — ");
     expect(await note([book("44")])).toContain("# SCENE STAGING: CH. 4 — ");
     expect(await note([book("4")])).not.toContain("# SCENE STAGING");
@@ -100,6 +117,34 @@ describe("backend", () => {
     setChat("hi", "hello <shinobi>x</shinobi>");
     const h = history();
     expect(await interceptor(h, ctx())).toBe(h);
+  });
+  test("another world's bot with the same kind of header is left alone", async () => {
+    for (const token of ["LW_CURRENT: BC-ARC-01", "LW_CURRENT: JJK-ARC-02", "LW_CURRENT: ARC 2", ""]) {
+      setChat("Start", other(token), "go");
+      const h = history();
+      expect(await interceptor(h, ctx())).toBe(h);
+      out.length = 0;
+      await front({ type: "nlw:get", chatId: "c" }, "u");
+      expect(out).toEqual([{ type: "nlw:away", chatId: "c" }]);
+      events.get("GENERATION_ENDED")!({ chatId: "c" }, "u");
+      await Bun.sleep(5);
+      expect([...storage.keys()].filter((k) => k.startsWith("saves/"))).toEqual([]);
+    }
+  });
+  test("one sign of the Naruto bot anywhere in the chat is enough, before or after a garbled header", async () => {
+    const bad = reply().replace("LW_CURRENT: NS-ARC-01", "LW_CURRENT: ARC 1"), told = async (...t: string[]) => { setChat(...t); out.length = 0; await front({ type: "nlw:get", chatId: "c" }, "u"); return state()?.view.state.header?.name ?? out[0].type; };
+    expect(await told("go", bad)).toBe("nlw:away");
+    expect(await told("go", bad, "and?", reply())).toBe("Sora Takahashi");
+    expect(await told(START, bad)).toBe("Sora Takahashi");
+    // Looking back at a reply from before the sign.
+    setChat("go", bad, "and?", reply({ day: 4 })); out.length = 0;
+    await front({ type: "nlw:get", chatId: "c", turn: 1 }, "u");
+    expect([state().turn, state().view.state.header.day]).toEqual([1, 3]);
+    expect(await told("Naruto_Character_Creator", bad)).toBe("Sora Takahashi");
+    // The bot's first page, before anything is played.
+    setChat("x", "Copy this: Naruto_Start_Handler"); out.length = 0;
+    await front({ type: "nlw:get", chatId: "c" }, "u");
+    expect(state().view.state.active).toBe(true);
   });
   test("a reroll forgets the reply it replaces", async () => {
     setChat(START, reply(), "go", reply({}, ["K-09 Sora: UNAWARE → WITNESSED (the seal)"]));
@@ -183,82 +228,24 @@ describe("backend", () => {
     await front({ type: "nlw:undo", chatId: "c", id: state().edits[0].id }, "u");
     expect(await hp()).toBe(80);
   });
-  test("a design is cleaned, belongs to the character, and can be cleared", async () => {
-    const look = (key: unknown, l: unknown, u = "u") => front({ type: "nlw:look", chatId: "c", key, look: l }, u);
-    setChat(START, reply());
-    await look("beast:9", { hide: "#2F6FD0", eyes: `"><b>` });
-    expect(state().looks).toEqual({ "beast:9": { hide: "#2f6fd0" } });
-    await look("beast:9", { hide: "#112233" });
-    expect(state().looks).toEqual({ "beast:9": { hide: "#112233" } });
-    expect(storage.get("looks.json")).toHaveLength(1);
-    setChat(START, reply().replace("Sora Takahashi", "Aki Uchiha"));
-    await front({ type: "nlw:get", chatId: "c" }, "u");
-    expect(state().looks).toEqual({});
-    setChat(START, reply());
-    for (const key of ["wings:1", "beast:", "x", 5, null, `eyes:${"a".repeat(200)}`]) {
-      await look(key, { hide: "#000000" });
-      expect(out.at(-1)).toEqual({ type: "nlw:error", message: "That power can't be redrawn." });
-    }
-    await look("beast:9", null);
-    expect(state().looks).toEqual({});
-    expect(storage.get("looks.json")).toEqual([]);
-  });
-  test("drawings are kept to a size that can be stored", async () => {
-    setChat(START, reply());
-    const big = { art: { s: Array.from({ length: 40 }, (_, i) => ({ k: "line", c: "#ff0000", w: 9, p: Array.from({ length: 600 }, (_, j) => (i * j * 7) % 1000) })) } };
-    for (let i = 0; i < 60; i++) await front({ type: "nlw:look", chatId: "c", key: `jutsu:number ${i}`, look: big }, "u");
-    expect(out.at(-1)).toMatchObject({ type: "nlw:error", message: expect.stringContaining("filled the space") });
-    const kept = storage.get("looks.json").length;
-    expect(kept).toBeGreaterThan(20);
-    await front({ type: "nlw:look", chatId: "c", key: "jutsu:number 0", look: null }, "u");
-    expect(storage.get("looks.json")).toHaveLength(kept - 1);
-  }, 30_000);
-  test("a power of one's own is stored, told to the AI, renamed with its design and deleted", async () => {
-    setChat(START, reply(), "go");
-    const glass = { kind: "blood", name: "Glass Release", natures: ["Fire", "Wind"], origin: "A glassblowers' clan", does: "Shapes molten sand.", weak: "Heavy blows shatter it." };
-    const make = (craft: unknown, id?: string, u = "u") => front({ type: "nlw:craft", chatId: "c", craft, ...(id ? { id } : {}) }, u);
-    const note = async () => { const r = await interceptor(history(), ctx()); return r.messages[r.breakdown[0].messageIndex].content; };
-    expect(await note()).not.toContain("THE PLAYER'S OWN POWERS");
-    await make(glass);
-    const id = state().crafts[0].id;
-    expect(state().crafts).toMatchObject([{ id: expect.stringMatching(/^id-/), name: "Glass Release", from: "born" }]);
-    await front({ type: "nlw:look", chatId: "c", key: "blood:Glass Release", look: { form: "spikes", words: "Green glass that sings." } }, "u");
-    expect(await note()).toMatch(/Glass Release — Kekkei genkai, Fire and Wind blended.*Looks: Green glass that sings\./);
-    await make(glass);
-    expect(out.at(-1).message).toContain("You already made Glass Release");
-    await make({ ...glass, name: "Mirror Release" }, id);
-    expect(state().crafts).toMatchObject([{ id, name: "Mirror Release" }]);
-    expect(state().looks).toEqual({ "blood:Mirror Release": { form: "spikes", words: "Green glass that sings." } });
-    await front({ type: "nlw:settings", chatId: "c", patch: { own: false } }, "u");
-    expect(await note()).not.toContain("Mirror Release");
-    for (const [craft, why, at] of [[{ kind: "blood", name: "" }, "Give it a name"], [glass, "no longer in storage", "id-0"]] as const) { await make(craft, at); expect(out.at(-1).message).toContain(why); }
-    out.length = 0;
-    await make({ ...glass, name: "Stolen Release" }, undefined, "someone else");
-    expect(out.map((m) => m.type)).toEqual(["nlw:error"]);
-    expect(storage.get("crafts.json")).toHaveLength(1);
-    // Another character of the same player sees none of it.
-    setChat(START, reply().replace("Sora Takahashi", "Aki Uchiha"));
-    await front({ type: "nlw:get", chatId: "c" }, "u");
-    expect(state().crafts).toEqual([]);
-    setChat(START, reply());
-    await make(null, id);
-    expect([state().crafts, state().looks]).toEqual([[], {}]);
-  });
-  test("a chat that isn't open can't be read, copied or edited", async () => {
+  test("another account's chat can't be read, copied or edited", async () => {
     setChat(START, reply());
     for (const m of [{ type: "nlw:get" }, { type: "nlw:save", label: "x" }, { type: "nlw:edit", lines: ["HP 1/100"] }, { type: "nlw:undo", id: "x" }, { type: "nlw:look", key: "beast:9", look: { hide: "#112233" } }, { type: "nlw:craft", craft: { kind: "eyes", name: "Kagan" } }, { type: "nlw:settings", patch: { inject: false } }, { type: "nlw:save.import", text: "x" }]) {
       out.length = 0;
       await front({ ...m, chatId: "c" }, "intruder");
-      expect(out).toEqual([{ type: "nlw:error", message: "That chat isn't open any more." }]);
+      expect(out).toEqual([{ type: "nlw:error", message: "That chat isn't in your account." }]);
     }
     events.get("GENERATION_ENDED")!({ chatId: "c" }, "intruder");
     await Bun.sleep(5);
     expect(storage.size).toBe(0);
   });
-  test("only pictures are listed", async () => {
-    for (const f of ["portraits/Kakashi Hatake.png", "portraits/README.md", "saves/x.png", "portraits/stand-ins/Nin.webp"]) disk.add(f);
+  test("only pictures from the portraits folder are sent", async () => {
+    disk.set("portraits/Kakashi Hatake.png", new Uint8Array([1, 2, 3])).set("portraits/README.md", new Uint8Array([4])).set("saves/x.png", new Uint8Array([5])).set("portraits/Huge.png", new Uint8Array(12_000_001));
     await front({ type: "nlw:portraits" }, "u");
-    expect(out.at(-1)).toEqual({ type: "nlw:portraits", files: ["portraits/Kakashi Hatake.png", "portraits/stand-ins/Nin.webp"] });
+    expect(out.at(-1)).toEqual({ type: "nlw:portraits", files: ["portraits/Huge.png", "portraits/Kakashi Hatake.png"] });
+    const got = async (path: any) => { await front({ type: "nlw:portrait", path }, "u"); return out.at(-1).data; };
+    expect(await got("portraits/Kakashi Hatake.png")).toBe("data:image/png;base64,AQID");
+    for (const p of ["portraits/README.md", "saves/x.png", "portraits/../saves/x.png", "portraits/Gone.png", "portraits/Huge.png", null]) expect([p, await got(p)]).toEqual([p, null]);
     disk.clear();
   });
   test("only listed saves can be opened or deleted", async () => {
@@ -303,14 +290,13 @@ describe("window", () => {
     win.document.body.append(root);
     let push: (m: unknown) => void = () => {};
     let draft = "";
-    let subs = 0, destroyed = false;
+    let tags = 0, subs = 0, destroyed = false;
     const sub = () => { subs++; return () => void subs--; };
     const flush = async (msg: any) => { out.length = 0; await front(msg, "u"); for (const m of [...out]) push(m); };
     let sent: any[] = [];
-    let modal: any = null;
-    const showModal = () => { const box = win.document.createElement("div") as any, gone: Array<() => void> = []; win.document.body.append(box); return (modal = { root: box, dismiss() { modal = null; box.remove(); gone.forEach((f) => f()); }, onDismiss: (f: () => void) => void gone.push(f) }); };
     const teardown = setup({
-      ui: { showModal, createFloatWidget: () => ({ root, setSize() {}, moveTo() {}, getPosition: () => ({ x: 20, y: 80 }), onDragEnd: sub, destroy: () => { destroyed = true; root.remove(); } }) },
+      ui: { createFloatWidget: () => ({ root, setVisible() {}, setSize() {}, moveTo() {}, getPosition: () => ({ x: 20, y: 80 }), onDragEnd: sub, destroy: () => { destroyed = true; root.remove(); } }) },
+      messages: { registerTagInterceptor: () => { tags++; return () => void tags--; } },
       composer: { getState: () => ({ mounted: true, text: draft }), setText: (t: string) => (draft = t), focus() {} },
       getActiveChat: () => ({ chatId: "c" }), sendToBackend: (m: any) => sent.push(m),
       onBackendMessage: (h: any) => { push = h; return sub(); }, events: { on: sub },
@@ -338,7 +324,7 @@ describe("window", () => {
     await click('[data-tab="jutsu"]');
     expect(root.textContent).toContain("50% reaches the jutsu");
     expect(root.querySelector("[data-filter]")).toBeNull(); // three jutsu need no search
-    await click('[data-shelf="stored"]');
+    await click('[data-sec="stored"]');
     expect(root.textContent).toContain("1/3 sessions");
     await click('[data-act="line"]');
     expect(root.textContent).toContain("2/3 sessions");
@@ -376,12 +362,14 @@ describe("window", () => {
     expect(root.querySelector(".p.here").getAttribute("data-place")).toBe("Land of Waves");
     chat = home;
     await flush({ type: "nlw:get", chatId: "c" });
-    await click('[data-tab="world"]');
+    await click('[data-tab="story"]');
     expect(root.textContent).toContain("Training Ground 3");
     expect(root.querySelector('[data-fold="ahead"]').textContent).toContain("Coming up");
     expect(root.querySelector('[data-fold="ahead"] [data-setting="spoilers"]').checked).toBe(false);
-    expect(root.querySelector('[data-fold="events"]').textContent).toContain("Mizuki is locked up");
-    expect(root.querySelector('[data-fold="seats"]').textContent).toContain("Third Hokage, Hiruzen Sarutobi");
+    await click('[data-sec="news"]');
+    expect(root.querySelector(".nlw-day").textContent).toContain("Mizuki is locked up");
+    await click('[data-sec="world"]');
+    expect(root.querySelector(".nlw-seats").textContent).toContain("KonohagakureHiruzen SarutobiThird Hokage");
     await click('[data-tab="status"]');
     await click('[data-target="vitals"]');
     await click('[data-target="vitals"]');
@@ -432,14 +420,14 @@ describe("window", () => {
     expect(helper()).toContain("+30 chakra: holds it off");
     expect(helper()).toContain("Don't meet it head-on: Shadow Clone, Substitution");
     await click('.nlw-btn--pour');
-    expect(draft).toBe("I use Wind Release: Gale Palm to meet Zabuza Momochi's Water Release: Water Dragon Bullet Technique, pouring in 30 extra chakra.");
+    expect(draft).toBe("I use the jutsu Wind Release: Gale Palm to meet Zabuza Momochi's Water Release: Water Dragon Bullet Technique, pouring in 30 extra chakra.");
     draft = "";
     await click('.nlw-cl [data-value="Lightning"]');
     expect(root.querySelector("[data-clash-name]").value).toBe("");
     await click('.nlw-cl [data-value="C"]');
     expect(root.querySelector(".nlw-cl__m section h4").textContent).toStartWith("Wins");
     await click('.nlw-cl__m section [data-act="say"]');
-    expect(draft).toBe("I use Wind Release: Gale Palm to meet Zabuza Momochi's technique.");
+    expect(draft).toBe("I use the jutsu Wind Release: Gale Palm to meet Zabuza Momochi's technique.");
     draft = "";
     const rushed = root.querySelector('[data-clash="rushed"]');
     rushed.checked = true;
@@ -456,12 +444,12 @@ describe("window", () => {
     await flush({ type: "nlw:get", chatId: "c" });
     expect(root.querySelector("[data-clash-name]").value).toBe("Chidori");
     await click('.nlw-cl__m section [data-act="say"]');
-    expect(draft).toBe("I form Snake → Ram → Boar → Horse → Bird → Clap Hands Together and use Wind Release: Gale Palm to meet Zabuza Momochi's Chidori.");
+    expect(draft).toBe("I form Snake → Ram → Boar → Horse → Bird → Clap Hands Together and use the jutsu Wind Release: Gale Palm to meet Zabuza Momochi's Chidori.");
     draft = "";
-    // The squad list and the summon pages write lines too, and a picked person stays open.
-    const sig = "Summoning (C · 17 · Usable) · Substitution (E · 4)";
-    setChat(START, reply({ sig }, ["Contract: Toads Tolerated → Recognised (fought beside Gamakichi)", "R Sakura Haruno→Sora Takahashi: wary → trusts his judgement (the bridge)"]));
+    // The squad list writes lines too, and a picked person stays open.
+    setChat(START, reply({}, ["R Sakura Haruno→Sora Takahashi: wary → trusts his judgement (the bridge)"]));
     await flush({ type: "nlw:get", chatId: "c" });
+    await click('[data-tab="people"]');
     expect(root.querySelector(".nlw-hud .nlw-crest").getAttribute("title")).toBe("Konohagakure forehead protector");
     const cards = () => [...root.querySelectorAll('[data-act="who"]')].map((b: any) => [b.dataset.name, b.getAttribute("aria-expanded")]);
     const picked = () => root.querySelector(".nlw-ban")?.textContent ?? "";
@@ -479,111 +467,9 @@ describe("window", () => {
     await click('.nlw-ban [data-act="say"]');
     expect(draft).toBe("I turn to Sakura Haruno.");
     draft = "";
-    await click('[data-tab="world"]');
-    expect(root.querySelector(".p-pact [aria-current]").textContent).toBe("Recognised");
-    expect(root.querySelector(".nlw-sizes li:last-child").textContent).toContain("Gamabunta");
-    await click('.nlw-sizes [data-act="say"]');
-    expect(draft).toBe("I use Summoning to call a small toad.");
-    draft = "";
-    await click('[data-tab="status"]');
-    // Design a hybrid eye: the picture follows each change, and the form stays open until it is saved.
-    setChat(START, reply().replace("| Wind · Fire", "| Wind · Fire | Sharingan 3 tomoe"));
-    await flush({ type: "nlw:get", chatId: "c" });
-    const art = () => root.querySelector(".p-eyes .nlw-art").outerHTML;
-    const auto = art();
-    const set = (sel: string, value: string) => { const el = root.querySelector(sel); el.value = value; el.dispatchEvent(new win.Event("input", { bubbles: true })); };
-    await click('[data-target="look:eyes:sharingan"]');
-    set('[data-look="pattern"]', "star");
-    expect(root.querySelector('[data-look="tomoe"]').disabled).toBe(true);
-    expect(root.querySelector('[data-look="tomoe"]').textContent).toBe("Pattern is in use");
-    await click('[data-field="iris"][data-value="#2769d0"]');
-    expect(art()).toContain("#2769d0");
-    set('.nlw-dyes [data-look="iris"]', "#2a6ae0");
-    await Bun.sleep(40);
-    expect(art()).toContain("#2a6ae0");
-    const drawn = art();
-    await click('[data-act="cancel"]');
-    expect(art()).toBe(auto);
-    await click('[data-target="look:eyes:sharingan"]');
-    await click('[data-eye="0"]');
-    expect(root.querySelector('[data-look="pattern"]').disabled).toBe(true);
-    await click('[data-act="look.side"][data-side="left"]');
-    await click('[data-field="pupil"][data-value="slit"]');
-    const wanted = art();
-    expect(wanted).not.toBe(drawn);
-    root.querySelector('form[data-form="look"]').dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
-    await pump();
-    expect(root.querySelector("form")).toBeNull();
-    expect(art()).toBe(wanted);
-    expect(storage.get("looks.json")).toEqual([{ who: "Sora Takahashi", key: "eyes:sharingan", look: { both: { mix: ["rinnegan", "sharingan", "sixpaths"], tomoe: 6 }, left: { mix: ["rinnegan", "sharingan", "sixpaths"], tomoe: 6, pupil: "slit" } } }]);
-    await click('[data-target="look:eyes:sharingan"]');
-    await click('[data-act="look.reset"]');
-    root.querySelector('form[data-form="look"]').dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
-    await pump();
-    expect(art()).toBe(auto);
-    // Drawing: a stroke on the sheet, undone and drawn again, ends up on the picture, in the note and in storage.
-    const point = (type: string, x: number, y: number) => { const e = new win.Event(type, { bubbles: true, cancelable: true }) as any; Object.assign(e, { clientX: x, clientY: y, button: 0, pointerId: 1 }); modal.root.querySelector(".nlw-st__ink").dispatchEvent(e); };
-    const press = (sel: string) => modal.root.querySelector(sel).dispatchEvent(new win.Event("click", { bubbles: true }));
-    const line = () => { point("pointerdown", 0.2, 0.2); point("pointermove", 0.5, 0.6); point("pointermove", 0.8, 0.2); point("pointerup", 0.8, 0.2); };
-    await click('[data-target="look:eyes:sharingan"]');
-    await click('[data-act="look.draw"][data-sheet="iris"]');
-    line();
-    expect(modal.root.querySelector("[data-note]").textContent).toContain("red");
-    press('[data-st-act="undo"]');
-    expect(modal.root.querySelector("[data-drawn]").innerHTML).toBe("");
-    press('[data-st-act="ink"][data-value="#35d6c8"]');
-    line();
-    press('[data-st-act="done"]');
-    expect(modal).toBeNull();
-    expect(art()).toContain("#35d6c8");
-    expect(root.querySelector('[data-look="words"]').placeholder).toContain("teal");
-    // Cancel drops a drawing; closing the window with its own button keeps it.
-    await click('[data-act="look.draw"][data-sheet="sheet"]');
-    line();
-    press('[data-st-act="cancel"]');
-    expect(art()).not.toContain("#d3141a\" stroke-width=\"18");
-    await click('[data-act="look.draw"][data-sheet="sheet"]');
-    line();
-    modal.dismiss();
-    expect(root.querySelector('[data-act="look.wipe"][data-sheet="sheet"]')).not.toBeNull();
-    await click('[data-act="look.wipe"][data-sheet="sheet"]');
-    root.querySelector('form[data-form="look"]').dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
-    await pump();
-    expect(storage.get("looks.json")).toMatchObject([{ key: "eyes:sharingan", look: { both: { art: { s: [{ k: "line", c: "#35d6c8", n: 3, a: [500, 500] }] } } } }]);
-    expect(root.querySelector(".nlw-seen").textContent).toContain("teal");
-    // Making a bloodline: the checklist follows, and the card offers to bring it into the story.
-    const enter = (sel: string, value: string) => { const el = root.querySelector(sel); el.value = value; el.dispatchEvent(new win.Event("input", { bubbles: true })); };
-    await click('[data-tab="jutsu"]');
-    await click('[data-shelf="made"]');
-    await click('[data-target="craft:new"]');
-    await click('[data-act="craft.kind"][data-value="blood"]');
-    enter('[data-craft="name"]', "Glass Release");
-    await click('[data-act="craft.nature"][data-value="Fire"]');
-    expect(root.querySelector("[data-fit]").textContent).toContain("ordinary Fire Release");
-    await click('[data-act="craft.nature"][data-value="Wind"]');
-    enter('[data-craft="does"]', "Shapes molten sand.");
-    enter('[data-craft="weak"]', "Heavy blows shatter it.");
-    enter('[data-craft="origin"]', "A glassblowers' clan");
-    expect(root.querySelector("[data-fit]").textContent).toContain("Fits the Naruto world");
-    root.querySelector('form[data-form="craft"]').dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
-    await pump();
-    expect(root.querySelector("form")).toBeNull();
-    expect(root.querySelector(".nlw-cards").textContent).toContain("Glass Release");
-    await click('[data-act="craft.say"]');
-    expect(draft).toStartWith("(OOC: Sora Takahashi has Glass Release");
-    draft = "";
-    await click('[data-target="look:blood:Glass Release"]');
-    await click('[data-field="form"][data-value="wall"]');
-    expect(root.querySelector('[data-look="words"]').placeholder).toBe("A rising wall.");
-    await click('[data-act="cancel"]');
-    await click('.nlw-acts [data-act="edit"][data-target^="craft:"]');
-    await click('[data-act="craft.delete"]');
-    expect(root.textContent).toContain("Delete for good?");
-    await click('[data-act="craft.delete"]');
-    expect(root.textContent).toContain("Nothing here yet");
     chat = home;
     await flush({ type: "nlw:get", chatId: "c" });
-    await click('[data-tab="saves"]');
+    await click('[data-tab="settings"]');
     root.querySelector('form[data-form="save"]').dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
     await pump();
     await click('[data-act="save.resume"]');
@@ -592,53 +478,234 @@ describe("window", () => {
     expect(root.textContent).toContain("Delete for good?");
     await click('[data-act="save.delete"]');
     expect(root.textContent).toContain("No saves yet");
+    expect(tags).toBe(1);
     teardown();
-    expect({ subs, destroyed }).toEqual({ subs: 0, destroyed: true });
+    expect({ tags, subs, destroyed }).toEqual({ tags: 0, subs: 0, destroyed: true });
   }, 20_000); // near Bun's 5 s default on a busy machine
 
-  test("a picture in the portraits folder shows, and one that can't be read is left out", async () => {
+  test("a picture in the portraits folder shows without a build, whether or not the host serves files", async () => {
     const win = new Window();
     Object.assign(globalThis, { window: win, document: win.document, localStorage: win.localStorage });
-    disk.add("portraits/Kakashi Hatake.png").add("portraits/Sakura Haruno.png");
+    disk.set("portraits/Kakashi Hatake.png", new Uint8Array([1, 2, 3])).set("portraits/Sakura Haruno.png", new Uint8Array([4]));
     setChat(START, reply().replace("Bond / Party: Team 7", "Bond / Party: Kakashi Hatake, Sakura Haruno"));
     const { setup } = await import("../src/frontend");
-    const open = (assets: unknown) => {
+    const open = (assets?: unknown) => {
       const root = win.document.createElement("div") as any;
       win.document.body.append(root);
       let push: (m: unknown) => void = () => {}, sent: any[] = [];
       const off = () => () => {}, asked: string[] = [];
       const close = setup({
-        ui: { createFloatWidget: () => ({ root, setSize() {}, moveTo() {}, getPosition: () => ({ x: 20, y: 80 }), onDragEnd: off, destroy: () => root.remove() }) }, assets,
-        getActiveChat: () => ({ chatId: "c" }), sendToBackend: (m: any) => sent.push(m), onBackendMessage: (h: any) => { push = h; return () => {}; }, events: { on: off },
+        ui: { createFloatWidget: () => ({ root, setVisible() {}, setSize() {}, moveTo() {}, getPosition: () => ({ x: 20, y: 80 }), onDragEnd: off, destroy: () => root.remove() }) }, assets,
+        messages: { registerTagInterceptor: off }, getActiveChat: () => ({ chatId: "c" }), sendToBackend: (m: any) => sent.push(m), onBackendMessage: (h: any) => { push = h; return () => {}; }, events: { on: off },
       } as any);
       const settle = async () => { for (let i = 0; i < 4; i++) { const q = sent; sent = []; for (const m of q) { if (m.type === "nlw:portrait") asked.push(m.path); out.length = 0; await front(m, "u"); for (const r of [...out]) push(r); } await Bun.sleep(80); } };
       const faces = () => [...root.querySelectorAll(".nlw-who img")].map((x: any) => x.getAttribute("src"));
       return { root, settle, faces, asked, close };
     };
-    const now = open({ url: (p: string) => `/user/images/${p}` });
+    const old = open();
+    await old.settle();
+    old.root.querySelector('[data-tab="people"]').click();
+    await old.settle();
+    expect(old.faces()).toEqual(["data:image/png;base64,AQID", "data:image/png;base64,BA=="]);
+    old.close();
+
+    const now = open({ url: (p: string) => `/ext/${p}` });
     await now.settle();
-    expect([now.faces(), now.asked]).toEqual([["/user/images/portraits/Kakashi Hatake.png", "/user/images/portraits/Sakura Haruno.png"], []]);
+    expect([now.faces(), now.asked]).toEqual([["/ext/portraits/Kakashi Hatake.png", "/ext/portraits/Sakura Haruno.png"], []]);
+    // One the host won't serve comes from the backend instead; the other stays as it is.
     now.root.querySelector(".nlw-who img").dispatchEvent(new win.Event("error"));
     await now.settle();
     await now.settle();
-    expect([now.faces(), now.asked]).toEqual([["/user/images/portraits/Sakura Haruno.png"], ["portraits/Kakashi Hatake.png"]]);
+    expect([now.faces(), now.asked]).toEqual([["data:image/png;base64,AQID", "/ext/portraits/Sakura Haruno.png"], ["portraits/Kakashi Hatake.png"]]);
     now.close();
     disk.clear();
+  });
+  test("events are narrowed by kind and found by name, also in a folded arc", async () => {
+    const win = new Window({ url: "http://localhost/", width: 1200, height: 900 });
+    Object.assign(globalThis, { window: win, document: win.document, localStorage: win.localStorage, FormData: win.FormData, requestAnimationFrame: (f: any) => setTimeout(f, 5) });
+    const learned = ["Haku gathers herbs", "the bridge has a weak pile", "Inari lost his father", "Gato hires thugs", "Zabuza is alive"];
+    setChat(START, ...learned.flatMap((what, i) => [...(i ? ["go"] : []), reply({ day: 3 + i * 3 }, [`K-0${i + 1} Sora: UNAWARE → TOLD (${what})`])]));
+    const { setup } = await import("../src/frontend");
+    const root = win.document.createElement("div") as any, off = () => () => {};
+    win.document.body.append(root);
+    let push: (m: unknown) => void = () => {}, sent: any[] = [];
+    const close = setup({
+      ui: { createFloatWidget: () => ({ root, setVisible() {}, setSize() {}, moveTo() {}, getPosition: () => ({ x: 20, y: 80 }), onDragEnd: off, destroy: () => root.remove() }) },
+      messages: { registerTagInterceptor: off }, getActiveChat: () => ({ chatId: "c" }), sendToBackend: (m: any) => sent.push(m), onBackendMessage: (h: any) => { push = h; return () => {}; }, events: { on: off },
+    } as any);
+    for (const m of sent) { out.length = 0; await front(m, "u"); for (const r of [...out]) push(r); }
+    const click = (sel: string) => root.querySelector(sel).click();
+    const look = (q: string) => { const box = root.querySelector("[data-filter]"); box.value = q; box.dispatchEvent(new win.Event("input", { bubbles: true })); };
+    const arc = () => root.querySelector(".nlw-arc"), shown = () => [...root.querySelectorAll(".nlw-item:not([hidden])")].map((x: any) => x.textContent).join(" | ");
+    click('[data-tab="story"]');
+    click('[data-sec="news"]');
+    expect([arc().open, arc().textContent.includes("Haku gathers herbs")]).toEqual([false, true]);
+    look("haku");
+    expect([arc().open, shown().includes("Haku gathers herbs"), shown().includes("Zabuza")]).toEqual([true, true, false]);
+    arc().dispatchEvent(new win.Event("toggle")); // a browser reports this fold as it does the player's own
+    look("");
+    expect(arc().open).toBe(false);
+    look("nobody at all");
+    expect([root.querySelector("[data-none]").hidden, shown()]).toEqual([false, ""]);
+    look("");
+    expect([arc().open, root.querySelector("[data-none]").hidden, shown().includes("Zabuza is alive")]).toEqual([false, true, true]);
+    click('[data-act="heard"][data-id="talk"]');
+    expect([root.querySelector('[data-act="heard"][aria-pressed="true"]').dataset.id, shown().includes("Zabuza"), shown().includes("Mizuki")]).toEqual(["talk", false, true]);
+    click('[data-act="heard"][data-id=""]');
+    expect(shown()).toContain("Zabuza is alive");
+    arc().open = true;
+    arc().dispatchEvent(new win.Event("toggle"));
+    click('[data-act="heard"][data-id="word"]');
+    expect(arc().open).toBe(true); // one the player opened stays so
+    close();
+  });
+  test("is there in the Naruto bot's chats only", async () => {
+    const win = new Window({ url: "http://localhost/", width: 1200, height: 900 });
+    Object.assign(globalThis, { window: win, document: win.document, localStorage: win.localStorage, FormData: win.FormData, requestAnimationFrame: (f: any) => setTimeout(f, 5) });
+    const { setup } = await import("../src/frontend");
+    const root = win.document.createElement("div") as any, off = () => () => {}, on = new Map<string, () => void>(), asked: string[] = [];
+    win.document.body.append(root);
+    let push: (m: unknown) => void = () => {}, open: string | null = null, seen = true, sent: any[] = [];
+    const teardown = setup({
+      ui: { createFloatWidget: () => ({ root, setVisible: (v: boolean) => (seen = v), setSize() {}, moveTo() {}, getPosition: () => ({ x: 20, y: 80 }), onDragEnd: off, destroy: () => root.remove() }) },
+      messages: { registerTagInterceptor: off }, getActiveChat: () => ({ chatId: open }), sendToBackend: (m: any) => { sent.push(m); asked.push(m.type); },
+      onBackendMessage: (h: any) => { push = h; return () => {}; }, events: { on: (e: string, h: () => void) => { on.set(e, h); return () => {}; } },
+    } as any);
+    const pump = async () => { const q = sent; sent = []; for (const m of q) { out.length = 0; await front(m, "u"); for (const x of [...out]) push(x); } };
+    const go = async (id: string | null, ...t: string[]) => { open = id; setChat(...t); on.get("CHAT_SWITCHED")!(); await pump(); return seen; };
+    await pump();
+    expect(seen).toBe(false); // no chat is open
+    expect(await go("c", "Start", other("LW_CURRENT: BC-ARC-01"))).toBe(false);
+    expect(asked).not.toContain("nlw:portraits");
+    await go(null);
+    expect(await go("c", START, reply())).toBe(true);
+    expect(root.textContent).toContain("Sora Takahashi");
+    await pump();
+    expect(asked).toContain("nlw:portraits");
+    expect(await go(null)).toBe(false);
+    // A chat becomes the bot's with the first message that says so, without being opened again.
+    expect(await go("c", "hi", "hello")).toBe(false);
+    setChat("hi", "hello", START, reply());
+    on.get("GENERATION_ENDED")!();
+    await Bun.sleep(200);
+    await pump();
+    expect(seen).toBe(true);
+    // And it goes when those messages do.
+    setChat("hi", "hello");
+    push({ type: "nlw:changed", chatId: "c" });
+    await Bun.sleep(200);
+    await pump();
+    expect(seen).toBe(false);
+    teardown();
+  });
+  test("goes by the card's name too, which needs no permission and is only ever one more sign", async () => {
+    const win = new Window({ url: "http://localhost/", width: 1200, height: 900 });
+    Object.assign(globalThis, { window: win, document: win.document, localStorage: win.localStorage, FormData: win.FormData, requestAnimationFrame: (f: any) => setTimeout(f, 5) });
+    const { setup } = await import("../src/frontend");
+    const root = win.document.createElement("div") as any, off = () => () => {}, on = new Map<string, () => void>();
+    const cards: Record<string, string> = { n: "Naruto RPG — The Living World V0.7.0 (Lumiverse)", mine: "My ninja game", b: "Black Clover RPG - The Living World", k: "Naruto Uzumaki" };
+    win.document.body.append(root);
+    let push: (m: unknown) => void = () => {}, open: any = { chatId: null, characterId: null }, seen = true, sent: any[] = [], slow = 0;
+    const teardown = setup({
+      ui: { createFloatWidget: () => ({ root, setVisible: (v: boolean) => (seen = v), setSize() {}, moveTo() {}, getPosition: () => ({ x: 20, y: 80 }), onDragEnd: off, destroy: () => root.remove() }) },
+      characters: { get: async (id: string) => { await Bun.sleep(slow); if (!cards[id]) throw new Error("gone"); return { id, name: cards[id] }; } },
+      messages: { registerTagInterceptor: off }, getActiveChat: () => open, sendToBackend: (m: any) => sent.push(m),
+      onBackendMessage: (h: any) => { push = h; return () => {}; }, events: { on: (e: string, h: () => void) => { on.set(e, h); return () => {}; } },
+    } as any);
+    const pump = async () => { const q = sent; sent = []; for (const m of q) { out.length = 0; await front(m, "u"); for (const x of [...out]) push(x); } };
+    const settle = async () => { for (let i = 0; i < 4; i++) { await pump(); await Bun.sleep(slow + 2); } };
+    const go = async (characterId: string, ...t: string[]) => { open = { chatId: null, characterId: null }; on.get("CHAT_SWITCHED")!(); owner = "u"; open = { chatId: "c", characterId }; setChat(...t); on.get("CHAT_SWITCHED")!(); await settle(); return seen; };
+    // Other bots first: once the window has named a chat, the backend remembers it, and this fake host has only one.
+    expect(await go("b", "x", ".")).toBe(false);
+    expect(await go("k", "x", ".")).toBe(false); // a card of the person, not this bot
+    expect(await go("gone", "x", ".")).toBe(false);
+    expect(await go("mine", START, reply())).toBe(true); // renamed: the text still tells
+    for (slow of [0, 20]) expect([slow, await go("n", "x", ".")]).toEqual([slow, true]); // the blank page, whichever answer comes first
+    const bad = reply().replace("LW_CURRENT: NS-ARC-01", "LW_CURRENT: ARC 1");
+    setChat("x", bad, "go");
+    expect((await interceptor(history(), ctx())).breakdown).toHaveLength(1);
+    teardown();
+  });
+  test("the registration card shows the picture of the persona in use", async () => {
+    const win = new Window({ url: "http://localhost/", width: 1200, height: 900 });
+    Object.assign(globalThis, { window: win, document: win.document, localStorage: win.localStorage, FormData: win.FormData, requestAnimationFrame: (f: any) => setTimeout(f, 5) });
+    setChat(START, reply());
+    const { setup } = await import("../src/frontend");
+    const root = win.document.createElement("div") as any;
+    win.document.body.append(root);
+    let push: (m: unknown) => void = () => {}, sent: any[] = [];
+    const off = () => () => {};
+    const close = setup({
+      ui: { createFloatWidget: () => ({ root, setVisible() {}, setSize() {}, moveTo() {}, getPosition: () => ({ x: 20, y: 80 }), onDragEnd: off, destroy: () => root.remove() }) },
+      messages: { registerTagInterceptor: off }, getActiveChat: () => ({ chatId: "c" }), sendToBackend: (m: any) => sent.push(m), onBackendMessage: (h: any) => { push = h; return () => {}; }, events: { on: off },
+    } as any);
+    const pump = async () => { const q = sent; sent = []; for (const m of q) { out.length = 0; await front(m, "u"); for (const r of [...out]) push(r); } };
+    /** Something changes in Lumiverse itself, and the window hears of it. */
+    const tell = (run: () => unknown) => { out.length = 0; run(); const heard = [...out]; for (const r of heard) push(r); return heard; };
+    const card = () => root.querySelector(".nlw-regcard .nlw-face img")?.getAttribute("src") ?? (root.querySelector(".nlw-regcard .nlw-face svg") ? "shadow" : "nothing");
+    /** Waits for the card to show this, or gives back what it shows instead. */
+    const shows = async (want: string) => { for (let i = 0; i < 100 && card() !== want; i++) { await pump(); await Bun.sleep(10); } return card(); };
+    const any = [{ type: "nlw:changed", chatId: null }];
+    images.set("a", "image/webp").set("b", "image/png").set("film", "video/mp4");
+    personas.set("u", { name: "Sora", image_id: null });
+    await pump();
+    root.querySelector('[data-tab="sheet"]').click();
+    expect(card()).toBe("shadow"); // a persona without a picture
+
+    personas.set("u", { name: "Sora", image_id: "a" });
+    expect(tell(() => events.get("PERSONA_CHANGED")!({ id: "p" }, "u"))).toEqual(any);
+    expect(await shows("/api/v1/images/a?size=lg")).toBe("/api/v1/images/a?size=lg");
+    // Their own picture comes before one in the folder, which still stands in for it.
+    disk.set("portraits/Sora Takahashi.png", new Uint8Array([1, 2, 3]));
+    push({ type: "nlw:portraits", files: [...disk.keys()] });
+    await Bun.sleep(80);
+    expect(card()).toBe("/api/v1/images/a?size=lg");
+    root.querySelector(".nlw-regcard img").dispatchEvent(new win.Event("error"));
+    expect(await shows("data:image/png;base64,AQID")).toBe("data:image/png;base64,AQID");
+
+    // Switching personas, told either way; other settings are nobody's business here.
+    personas.set("u", { name: "Kaede", image_id: "b" });
+    expect(tell(() => events.get("SETTINGS_UPDATED")!({ key: "theme", value: 1 }, "u"))).toEqual([]);
+    expect(tell(() => events.get("SETTINGS_UPDATED")!({ key: "activePersonaId", value: "p2" }, "u"))).toEqual(any);
+    expect(await shows("/api/v1/images/b?size=lg")).toBe("/api/v1/images/b?size=lg");
+    personas.set("u", { name: "Reel", image_id: "film" });
+    expect(tell(() => events.get("SETTINGS_UPDATED")!({ keys: ["theme", "activePersonaId"] }, "u"))).toEqual(any);
+    expect(await shows("data:image/png;base64,AQID")).toBe("data:image/png;base64,AQID"); // a video is no portrait
+
+    // Without the permission everything else goes on, and Settings says what is missing.
+    personas.set("u", { name: "Kaede", image_id: "b" });
+    tell(() => events.get("PERSONA_CHANGED")!({ id: "p2" }, "u"));
+    expect(await shows("/api/v1/images/b?size=lg")).toBe("/api/v1/images/b?size=lg");
+    granted.delete("images");
+    expect(tell(() => changed({ permission: "images", granted: false }))).toEqual(any);
+    expect(await shows("data:image/png;base64,AQID")).toBe("data:image/png;base64,AQID");
+    root.querySelector('[data-tab="settings"]').click();
+    root.querySelector('[data-sec="options"]').click();
+    expect(root.querySelector("[data-persona]").textContent).toContain("personas and images permissions");
+    granted.add("images");
+    tell(() => changed({ permission: "images", granted: true }));
+    root.querySelector('[data-tab="sheet"]').click();
+    expect(await shows("/api/v1/images/b?size=lg")).toBe("/api/v1/images/b?size=lg");
+    root.querySelector('[data-tab="settings"]').click();
+    expect(root.querySelector("[data-persona]")).toBeNull();
+    close();
+    disk.clear();
+    personas.clear();
   });
 });
 
 describe("smart pages", () => {
-  const page = (id: string, comment: string, key: string, content = comment, o = {}) => ({ id, comment, content, key: [`/${key}/i`], keysecondary: [], disabled: false, constant: false, selective: false, selective_logic: 0, case_sensitive: false, whole_words: true, use_probability: false, probability: 100, cooldown: 0, delay_until_recursion: false, scan_depth: 4, ...o });
+  const page = (id: string, comment: string, key: string, content = comment, o = {}) => ({ id, comment, content, key: [key], keysecondary: [], disabled: false, constant: false, selective: false, selective_logic: 2, use_regex: true, case_sensitive: false, use_probability: false, probability: 100, cooldown: 0, delay_until_recursion: false, scan_depth: 4, ...o });
   const KAKASHI = "- **Part I:** Leads Team 7.\n- **Fourth Shinobi World War:** Leads the Third Division.";
   const entries = [page("k", "[DOSSIER S] Kakashi Hatake", "Kakashi Hatake", `## Arc Evolution\n${KAKASHI}`), page("z", "[DOSSIER A] Zabuza Momochi", "Zabuza"), page("a", "[ARC 1] Land of Waves", "LW_CURRENT[^\\n]*NS-ARC-01\\b", "the arc", { scan_depth: 2 })];
   const ask = (x = {}) => lore!({ chatId: "c", userId: "u", entries, messages: chat.map((m) => ({ content: m.content, is_user: m.is_user })), activationSettings: { globalScanDepth: 12 }, ...x });
   const pages = async () => { await front({ type: "nlw:get", chatId: "c" }, "u"); return state().pages; };
-  const panel = () => { const html = render(state(), { tab: "saves", shelf: "learned", filter: "", sort: "Rank", ready: false, open: {}, size: "medium", part: null, person: null, book: "people", poster: null, village: "", undo: null, editing: null, look: null, craft: null, clash: null, notice: "", confirming: null, map: { layer: "world", view: null, pick: null } } as any); return html.match(/<p[^>]*data-pages>([^<]*)/)?.[1]; };
+  const panel = () => { const html = render(state(), { tab: "settings", sec: { settings: "features" }, open: {}, editing: null, undo: null, notice: "" } as any); return html.match(/<p[^>]*data-pages>([^<]*)/)?.[1]; };
   const note = async () => { const r = await interceptor(history(), ctx()); return r.messages[r.breakdown[0].messageIndex].content as string; };
 
   test("hands the host the choice, and tells the window how much it saved", async () => {
     setChat("hello", reply().replace("Kakashi Hatake, Sakura", "Zabuza Momochi, Sakura"), "go", reply(), "ok");
-    expect(await pages()).toEqual({ last: null });
+    expect(await pages()).toEqual({ ready: "yes", last: null });
     expect(panel()).toBe("Ready. It starts with the next reply.");
     const r = await ask();
     expect(r).toEqual({ disabled: ["z"], forced: [], mutated: [{ id: "k", content: expect.stringContaining("Leads Team 7.") }] });
@@ -670,6 +737,33 @@ describe("smart pages", () => {
   test("other chats keep their lore, and pages that need no change are left to the host", async () => {
     setChat("hi", "Kakashi Hatake waves.", "hello");
     expect(await ask()).toBeUndefined();
+    // Another bot with the same header, and pages named the same way.
+    setChat("Start", other("LW_CURRENT: BC-ARC-01").replace("Kakashi Hatake, Sakura", "Zabuza, Sakura"), "go", other("LW_CURRENT: BC-ARC-01"), "ok");
+    expect(await ask()).toBeUndefined();
+    // The sign may stand further up than what the host hands over here.
+    const bad = reply().replace("LW_CURRENT: NS-ARC-01", "LW_CURRENT: ARC 1");
+    setChat(START, bad, "go");
+    expect((await ask({ messages: [{ content: bad, is_user: false }, { content: "go", is_user: true }] })).forced).toEqual(["a"]);
+  });
+  test("without the permission the window says so, and granting it is enough", async () => {
+    setChat("hello", reply(), "go");
+    const old = lore;
+    lore = null;
+    granted.delete("generation");
+    changed({ permission: "generation", granted: false });
+    expect([(await pages()).ready, lore]).toEqual(["permission", null]);
+    expect(panel()).toContain("needs the generation permission");
+    expect(panel()).toStartWith("Smart pages isn't working yet");
+    granted.add("generation");
+    changed({ permission: "generation", granted: true });
+    expect([(await pages()).ready, typeof lore]).toEqual(["yes", "function"]);
+    expect(old).not.toBeNull();
+    // An older Lumiverse has no such hook.
+    const { registerWorldInfoInterceptor } = (globalThis as any).spindle;
+    delete (globalThis as any).spindle.registerWorldInfoInterceptor;
+    expect((await pages()).ready).toBe("update");
+    expect(panel()).toContain("needs a newer Lumiverse");
+    (globalThis as any).spindle.registerWorldInfoInterceptor = registerWorldInfoInterceptor;
   });
 });
 
@@ -679,31 +773,29 @@ describe("feature switches", () => {
     .replace("Training Grounds → Training Ground 3", "Hokage Tower").replace("Konoha Genin, Team 7 reserve", "Missing-nin of Konohagakure").replace("Konoha orphan", "Nine-Tails jinchūriki")
     .replace("Bond / Party: Team 7", "Bond / Party: Kakashi Hatake").replace("Branch: canon baseline", "Branch: Mist Renegades Spared / Defected #9101104 — active; divergent — Haku lives — Ripples: RP-03 wave, Mist hunters ask in Waves for a masked boy, Day 41")
     .replace("LW_CURRENT", "Quests: Escort the Salt Merchant (C-rank mission) #8000004; The bell test | #7101104 (OPEN)\nLW_CURRENT").replace("***\n", `***\n${COMBAT}\n`);
-  const GLASS = { kind: "blood", name: "Glass Release", natures: ["Fire", "Wind"], origin: "A glassblowers' clan", does: "Shapes molten sand.", weak: "Heavy blows shatter it." };
   const open = async () => {
     setChat(START, day(30, "90/100", "[fatigue]", ["Contract: Toads Unknown → Tolerated (signed the scroll in blood)"]), "go", day(31, "60/100", "[fatigue] · [injury: cut on left leg — Raw]", ["R Kakashi→Sora: wary → trusts them (the bell test, Day 3)", "#7101104: ADVANCED (The Eraser: it lands)"]), "go");
-    await front({ type: "nlw:craft", chatId: "c", craft: GLASS }, "u");
-    await front({ type: "nlw:look", chatId: "c", key: "beast:9", look: { words: "A fox of glass." } }, "u");
   };
   const set = async (patch: Partial<Record<string, unknown>>) => { await front({ type: "nlw:settings", chatId: "c", patch }, "u"); return state() as StateMsg; };
   const note = async () => { const r = await interceptor(history(), ctx()); return r.messages[r.breakdown[0].messageIndex].content as string; };
-  const UI = { tab: "status", shelf: "learned", filter: "", sort: "Rank", ready: false, open: {}, size: "medium", part: null, person: null, book: "people", poster: null, village: "", undo: null, editing: null, look: null, craft: null, clash: null, notice: "", confirming: null, map: { layer: "world", view: null, pick: null } } as any;
+  const UI = { tab: "status", sec: {}, from: null, filter: "", sort: "Rank", ready: false, open: {}, size: "medium", part: null, person: null, poster: null, village: "", undo: null, editing: null, clash: null, notice: "", confirming: null, map: { layer: "world", view: null, pick: null }, heard: "" } as Ui;
   /** Every page a player could turn to. */
-  const all = (m: StateMsg) => [renderHud(m), renderTabs("status", 0, tabsOn(m.settings)), ...tabsOn(m.settings).flatMap((tab) => [{}, { shelf: "made" }, { book: "wanted" }, { person: "Kakashi Hatake" }, { map: { layer: "konoha", view: null, pick: "Hokage Tower" } }].map((x) => {
-    const ui = { ...UI, tab, ...x }; return render(m, { ...ui, ...leaveOff(ui, m.settings) });
-  }))].join("\n");
+  const pages = (m: StateMsg) => tabsOn(m.settings).flatMap((tab) => [...sectionsOf(tab, m).map((x) => ({ sec: { [tab]: x.id } })), { person: "Kakashi Hatake" }, { map: { layer: "konoha", view: null, pick: "Hokage Tower" } }].map((x) => {
+    const ui = { ...UI, tab, ...x } as Ui; return { ...ui, ...leaveOff(ui, m.settings) };
+  }));
+  const all = (m: StateMsg) => [renderHud(m), renderTabs(UI, m, tabsOn(m.settings)), ...pages(m).flatMap((ui) => [renderSections(ui, m), render(m, ui)])].join("\n");
   const SIGN: Record<Feature, string | RegExp> = {
-    people: "has met or could have heard of", fate: "nlw-fate", bingo: 'class="nlw-bb"', map: 'data-tab="map"', ages: "Unfinished bridge", rooms: 'data-act="map.inside"', guide: 'data-fold="clash"', changes: "nlw-changes", power: 'data-fold="power"', recovery: "nlw-rest", cast: 'data-fold="cast"',
-    seals: "nlw-moods", maker: 'data-shelf="made"', road: 'data-fold="road"', scenes: /nlw-played|data-act="doors"/, ahead: 'data-fold="ahead"', news: 'data-fold="events"', missions: 'data-fold="rec:mission"', contracts: 'data-fold="rec:contract"', pages: "data-pages",
+    people: "has met or could have heard of", fate: "nlw-fate", bingo: 'class="nlw-bb"', map: 'data-tab="map"', ages: "Unfinished bridge", rooms: 'data-act="map.inside"', guide: 'data-fold="clash"', changes: "nlw-changes", recovery: "nlw-rest", cast: 'data-act="who"',
+    seals: "nlw-moods", road: "Because of what you changed", scenes: /nlw-beats|data-act="doors"/, ahead: "<small>The original story</small>", news: 'data-act="heard"', missions: 'data-fold="rec:mission"', pages: "data-pages",
   };
   /** What each asks of the AI, or tells it. */
-  const ASKS: Partial<Record<Feature, string[]>> = { people: ["WHERE PEOPLE ARE HEADED"], fate: ["WHERE PEOPLE ARE HEADED"], bingo: ["BINGO BOOK:"], rooms: ["ROOMS HERE"], map: ["ROOMS HERE"], maker: ["Glass Release", "A fox of glass."], road: ["RIPPLES (what play"], missions: ["MISSION DETAILS MISSING"], scenes: ["MANGA SCENES"] };
+  const ASKS: Partial<Record<Feature, string[]>> = { people: ["WHERE PEOPLE ARE HEADED"], fate: ["WHERE PEOPLE ARE HEADED"], bingo: ["BINGO BOOK:"], rooms: ["ROOMS HERE"], map: ["ROOMS HERE"], road: ["RIPPLES (what play"], missions: ["MISSION DETAILS MISSING"], scenes: ["MANGA SCENES"] };
   const seen = (html: string) => FEATURES.map((f) => f.id).filter((id) => html.search(SIGN[id]) >= 0);
 
   test("everything is on until the player says otherwise, whatever an older version stored", async () => {
-    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(7 + FEATURES.length); // no switch shares a name with another setting
+    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(6 + FEATURES.length); // no switch shares a name with another setting
     await open();
-    storage.set("settings.json", { inject: true, world: false, junk: 1 });
+    storage.set("settings.json", { inject: true, world: false, junk: 1, own: false, power: false, maker: false, contracts: false });
     expect((await set({})).settings).toEqual({ ...DEFAULT_SETTINGS, world: false });
     expect(seen(all(state()))).toEqual(FEATURES.map((f) => f.id));
     expect((await set({ bingo: 0, constructor: 1 })).settings).toEqual({ ...DEFAULT_SETTINGS, world: false, bingo: false });
@@ -726,12 +818,12 @@ describe("feature switches", () => {
   });
   test("nothing left on the page leads to a part that is off", async () => {
     await open();
-    const m = await set({ ...ALL_ON, people: false, map: false, maker: false }), html = all(m);
-    expect(tabsOn(m.settings)).toEqual(["status", "sheet", "jutsu", "people", "world", "saves"]);
-    expect(html).not.toMatch(/data-act="page"|data-act="map|data-tab="map"|data-target="(?:look|craft):|data-book=/);
-    expect(html).toContain('class="nlw-bb"'); // the Bingo Book has the tab to itself
-    expect(tabsOn((await set({ bingo: false })).settings)).not.toContain("people");
-    expect(leaveOff({ ...UI, tab: "map", person: "Kakashi Hatake", shelf: "made" }, state().settings)).toEqual({ tab: "status", person: null, book: "people", shelf: "learned" });
+    const m = await set({ ...ALL_ON, people: false, map: false }), html = all(m);
+    expect(tabsOn(m.settings)).toEqual(["status", "sheet", "jutsu", "people", "story", "settings"]);
+    expect(html).not.toMatch(/data-act="page"|data-act="map|data-tab="map"|data-sec="people"/);
+    expect(html).toContain('class="nlw-bb"'); // the Bingo Book is still there
+    expect(tabsOn((await set({ bingo: false, cast: false })).settings)).not.toContain("people");
+    expect(leaveOff({ ...UI, tab: "map", person: "Kakashi Hatake" }, state().settings)).toEqual({ tab: "status", person: null });
     // The map goes back to one that never changes, and pages of places have no doors.
     const still = await set({ ...ALL_ON, ages: false, rooms: false });
     expect(still.atlas.places).toEqual({});
@@ -745,8 +837,7 @@ describe("feature switches", () => {
     for (const words of ["Conditions", "Combat", "Kakashi Hatake", "Learned", "Styles", "Ledger", "Gear", `${FEATURES.length} off`]) expect(html).toContain(words);
     expect([...storage].filter(([k]) => k !== "settings.json")).toEqual(before);
     const back = await set(ALL_ON);
-    expect([back.crafts.length, seen(all(back)).length]).toEqual([1, FEATURES.length]);
-    expect(back.looks["beast:9"]).toEqual({ words: "A fox of glass." });
+    expect(seen(all(back))).toHaveLength(FEATURES.length);
   });
   test("a seal is broken for good, and one at a time", async () => {
     await open();
@@ -768,61 +859,81 @@ describe("feature switches", () => {
     await set({ fate: true });
     storage.delete("seals/c.json");
   });
-  test("story quests and learned facts move to the ledger lists when World events is off", async () => {
+  test("story quests and learned facts move to the ledger lists when Events is off", async () => {
     setChat(START, reply({ day: 5 }, ["K-01 Sora: UNAWARE → TOLD (Iruka said who the masked boy is)"]).replace("LW_CURRENT", "Quests: Kakashi's Survival Bell Test #7101104 — active\nLW_CURRENT"), "go");
-    const world = (m: StateMsg) => render(m, { ...UI, tab: "world" }), kept = (m: StateMsg) => ["knowledge", "mission"].map((k) => world(m).includes(`data-fold="rec:${k}"`));
+    const world = (m: StateMsg) => ["missions", "news", "ledger"].map((story) => render(m, { ...UI, tab: "story", sec: { story } })).join(""), kept = (m: StateMsg) => ["knowledge", "mission"].map((k) => world(m).includes(`data-fold="rec:${k}"`));
     expect([kept(await set({})), kept(await set({ news: false }))]).toEqual([[false, false], [true, true]]);
     expect(world(state())).toContain("Survival Bell Test");
   });
-  test("the switches work in the window", async () => {
+  /** The real window on the pretend host. */
+  const windows = async () => {
     const win = new Window({ url: "http://localhost/", width: 1200, height: 900 });
     Object.assign(globalThis, { window: win, document: win.document, localStorage: win.localStorage, FormData: win.FormData, requestAnimationFrame: (f: any) => setTimeout(f, 5) });
     const { setup } = await import("../src/frontend");
-    await open();
     const mount = () => {
       const root = win.document.createElement("div") as any, off = () => () => {};
       win.document.body.append(root);
       let push: (m: unknown) => void = () => {}, sent: any[] = [];
       const close = setup({
-        ui: { createFloatWidget: () => ({ root, setSize() {}, moveTo() {}, getPosition: () => ({ x: 20, y: 80 }), onDragEnd: off, destroy: () => root.remove() }) },
-        getActiveChat: () => ({ chatId: "c" }), sendToBackend: (m: any) => sent.push(m), onBackendMessage: (h: any) => { push = h; return () => {}; }, events: { on: off },
+        ui: { createFloatWidget: () => ({ root, setVisible() {}, setSize() {}, moveTo() {}, getPosition: () => ({ x: 20, y: 80 }), onDragEnd: off, destroy: () => root.remove() }) },
+        messages: { registerTagInterceptor: off }, getActiveChat: () => ({ chatId: "c" }), sendToBackend: (m: any) => sent.push(m), onBackendMessage: (h: any) => { push = h; return () => {}; }, events: { on: off },
       } as any);
       const pump = async () => { const q = sent; sent = []; for (const m of q) { out.length = 0; await front(m, "u"); for (const r of [...out]) push(r); } };
-      const tabs = () => [...root.querySelectorAll("[role=tab]")].map((x: any) => x.dataset.tab);
+      const tabs = () => [...root.querySelectorAll(".nlw-tabs [role=tab]")].map((x: any) => x.dataset.tab);
+      const at = () => [root.querySelector(".nlw-tabs [aria-selected=true]").dataset.tab, root.querySelector(".nlw-secs [aria-selected=true]")?.dataset.sec ?? ""].join("/");
       const click = async (sel: string) => { root.querySelector(sel).dispatchEvent(new win.Event("click", { bubbles: true })); await pump(); };
       const flip = async (id: string) => { const box = root.querySelector(`[data-setting="${id}"]`); box.focus(); box.checked = !box.checked; box.dispatchEvent(new win.Event("change", { bubbles: true })); await pump(); };
-      return { root, pump, tabs, click, flip, close, push: (m: unknown) => push(m) };
+      /** The chat moved on. */
+      const turn = async (...t: string[]) => { setChat(...t); out.length = 0; await front({ type: "nlw:get", chatId: "c" }, "u"); for (const r of [...out]) push(r); };
+      const key = (sel: string, k: string) => root.querySelector(sel).dispatchEvent(new win.KeyboardEvent("keydown", { key: k, bubbles: true }));
+      return { root, pump, tabs, at, click, flip, turn, key, close, push: (m: unknown) => push(m) };
     };
+    return { win, mount };
+  };
+  test("the switches work in the window", async () => {
+    await open();
+    const { win, mount } = await windows();
     const w = mount();
     await w.pump();
     // Breaking a seal opens that slip and puts the keyboard on it.
     await w.click('[data-tab="people"]');
+    await w.click('[data-sec="people"]');
     await w.click('[data-act="page"][data-name="Kakashi Hatake"]');
     const seals = () => w.root.querySelectorAll('[data-act="seal"]').length, before = seals();
     await w.click(".nlw-slip.shut:not(.torn) [data-act=seal]");
     expect([seals(), win.document.activeElement?.classList.contains("fresh")]).toEqual([before - 1, true]);
     await w.click('[data-act="page.back"]');
     await w.click('[data-tab="map"]');
-    await w.click('[data-tab="saves"]');
-    expect(w.root.querySelector('[data-fold="features"] summary').textContent).toBe("FeaturesAll on");
-    expect(w.root.querySelectorAll('[data-fold="features"] [data-setting]')).toHaveLength(FEATURES.length);
+    await w.click('[data-tab="settings"]');
+    await w.click('[data-sec="features"]');
+    expect(w.root.querySelector('[data-act="features.on"]')).toBeNull();
+    expect(w.root.querySelectorAll(".nlw-scroll [data-setting]")).toHaveLength(FEATURES.length);
     await w.flip("map");
-    expect(w.tabs()).toEqual(["status", "sheet", "jutsu", "people", "world", "saves"]);
+    expect(w.tabs()).toEqual(["status", "sheet", "jutsu", "people", "story", "settings"]);
     expect(win.document.activeElement?.getAttribute("data-setting")).toBe("map"); // the keyboard stays where it was
     expect(w.root.querySelector('[data-setting="rooms"]').disabled).toBe(true);
     await w.flip("people");
     await w.flip("bingo");
-    expect(w.root.querySelector('[data-fold="features"] summary').textContent).toBe("Features3 off");
+    await w.flip("cast");
+    expect(w.root.querySelector(".nlw-tools--note").textContent).toContain("4 off");
     // The arrow keys pass over what isn't there.
     await w.click('[data-tab="jutsu"]');
-    w.root.querySelector('[data-tab="jutsu"]').dispatchEvent(new win.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
-    expect(w.root.querySelector("[aria-selected=true]").dataset.tab).toBe("world");
+    w.key('.nlw-tabs [data-tab="jutsu"]', "ArrowRight");
+    expect(w.at()).toBe("story/now");
+    // Among the sections they stay in the tab.
+    w.key(".nlw-secs [aria-selected=true]", "ArrowRight");
+    expect(w.at()).toBe("story/missions");
+    w.key(".nlw-secs [aria-selected=true]", "ArrowLeft");
+    w.key(".nlw-secs [aria-selected=true]", "ArrowLeft");
+    expect(w.at()).toBe("story/ledger");
     w.close();
     // The next window opens without them, before the settings have even arrived.
     const next = mount();
-    expect(next.tabs()).toEqual(["status", "sheet", "jutsu", "world", "saves"]);
+    expect(next.tabs()).toEqual(["status", "sheet", "jutsu", "story", "settings"]);
     await next.pump();
-    await next.click('[data-tab="saves"]');
+    expect(next.at()).toBe("story/ledger");
+    await next.click('[data-tab="settings"]');
+    expect(next.at()).toBe("settings/features");
     await next.click('[data-act="features.on"]');
     expect(next.tabs()).toHaveLength(7);
     expect(next.root.querySelector('[data-act="features.on"]')).toBeNull();
@@ -830,9 +941,110 @@ describe("feature switches", () => {
     await next.click('[data-tab="map"]');
     expect(next.root.querySelector(".nlw-atlas")).not.toBeNull();
     next.push(await set({ map: false }));
-    expect(next.root.querySelector("[aria-selected=true]").dataset.tab).toBe("status");
+    expect(next.at()).toStartWith("status/");
     expect(next.root.querySelector(".nlw-atlas")).toBeNull();
     next.close();
   }, 20_000);
+  test("a fight opens its section once, and is gone when it ends", async () => {
+    setChat(START, reply());
+    const { mount } = await windows(), w = mount(), calm = reply(), foe = (o = {}) => reply(o).replace("***\n", `***\n${COMBAT}\n`);
+    await w.pump();
+    expect([w.at(), w.root.querySelector(".nlw-secs")]).toEqual(["status/", null]); // one section needs no bar
+    await w.turn(START, calm, "go", foe());
+    expect(w.at()).toBe("status/fight");
+    // The pencil works without leaving the fight, and going back to Body sticks for the rest of it.
+    await w.click('[data-target="vitals"]');
+    expect([w.at(), !!w.root.querySelector('[name="hp"]')]).toEqual(["status/fight", true]);
+    await w.click('[data-target="vitals"]');
+    await w.click('[data-sec="body"]');
+    await w.turn(START, calm, "go", foe(), "go", foe({ hp: "70/100" }));
+    expect(w.at()).toBe("status/body");
+    await w.turn(START, calm, "go", foe(), "go", foe({ hp: "70/100" }), "go", calm);
+    expect([w.at(), w.root.querySelector(".nlw-fight")]).toEqual(["status/", null]);
+    // The next one never pulls the player out of another tab; the Status tab carries a mark.
+    await w.click('[data-tab="sheet"]');
+    await w.turn(START, calm, "go", foe(), "go", foe({ hp: "70/100" }), "go", calm, "go", foe());
+    expect([w.at(), w.root.querySelector('.nlw-tabs [data-tab="status"] .fight')?.textContent]).toEqual(["sheet/skills", "戦"]);
+    await w.click('.nlw-tabs [data-tab="status"]');
+    expect([w.at(), w.root.querySelector(".nlw-tabs .fight")]).toEqual(["status/fight", null]);
+    w.close();
+  }, 20_000);
+  test("Back leads to where a page was opened, with the section, the search and the place on it", async () => {
+    await open();
+    for (const m of chat) m.content = m.content.replace(`${COMBAT}\n`, ""); // nobody looks up pages mid-fight
+    const paged = new Set((await set({})).book.pages.map((p) => p.name));
+    const { win, mount } = await windows(), w = mount(), scroll = () => w.root.querySelector(".nlw-scroll");
+    await w.pump();
+    await w.click('[data-tab="people"]');
+    expect(w.at()).toBe("people/now");
+    await w.click('[data-sec="wanted"]');
+    const box = w.root.querySelector("[data-filter]");
+    const name = [...w.root.querySelectorAll('.nlw-bb [data-act="poster"]')].map((x: any) => x.dataset.name).find((x) => paged.has(x))!;
+    box.value = name;
+    box.dispatchEvent(new win.Event("input", { bubbles: true }));
+    await w.click(`[data-act="poster"][data-name="${name}"]`);
+    scroll().scrollTop = 120;
+    await w.click(`[data-act="page"][data-name="${name}"]`);
+    expect([w.at(), scroll().scrollTop, w.root.querySelector('[data-act="page.back"]').textContent]).toEqual(["people/people", 0, "‹ Bingo Book"]);
+    await w.click('[data-act="page.back"]');
+    expect([w.at(), scroll().scrollTop, w.root.querySelector("[data-filter]").value]).toEqual(["people/wanted", 120, name]);
+    // A second tap on People leaves the page for the databook, and the other list's search with it.
+    await w.click(`[data-act="page"][data-name="${name}"]`);
+    await w.click('.nlw-tabs [data-tab="people"]');
+    expect([w.at(), w.root.querySelector('[data-act="page.back"]'), w.root.querySelector("[data-filter]")?.value ?? ""]).toEqual(["people/people", null, ""]);
+    // Each section keeps its own place.
+    scroll().scrollTop = 40;
+    await w.click('[data-tab="story"]');
+    expect(scroll().scrollTop).toBe(0);
+    await w.click('[data-tab="people"]');
+    expect([w.at(), scroll().scrollTop]).toEqual(["people/people", 40]);
+    w.close();
+  }, 20_000);
+  test("no mix of switches leaves an empty tab or a section bar with one tag", async () => {
+    await open();
+    const off = Object.fromEntries(FEATURES.map((f) => [f.id, false]));
+    for (const patch of [ALL_ON, off, { ...ALL_ON, cast: false, people: false }, { ...off, bingo: true }, { ...off, road: true }, { ...ALL_ON, news: false, road: false }]) {
+      const m = await set(patch);
+      for (const ui of pages(m)) {
+        const bar = renderSections(ui, m), page = render(m, ui).replace(/<[^>]+>/g, "").trim();
+        expect([ui.tab, ui.sec, page.length > 10]).toEqual([ui.tab, ui.sec, true]);
+        if (bar) expect(bar.match(/role="tab"/g)!.length).toBeGreaterThan(1);
+      }
+    }
+    expect(tabsOn((await set(off)).settings)).toEqual(["status", "sheet", "jutsu", "story", "settings"]);
+    await set(ALL_ON);
+  });
+  test("nothing of the parts left behind is shown or told to the AI", async () => {
+    await open();
+    const m = await set({}), html = all(m), told = await note();
+    for (const x of [html, told]) expect(x).not.toMatch(/OWN POWERS|nlw-pow|data-act="(?:look|craft)|data-sheet=|Studio|Make your own/i);
+    expect(html).toContain('data-fold="rec:contract"'); // what the ledger says of a contract stays readable
+    for (const type of ["nlw:look", "nlw:craft"]) await front({ type, chatId: "c", key: "beast:9", look: { hide: "#112233" }, craft: { name: "x" } } as any, "u");
+    expect([...storage.keys()].filter((k) => /looks|crafts/.test(k))).toEqual([]);
+  });
+  test("a save made by Naruto Living World 0.37.1 comes over whole", async () => {
+    const old = await Bun.file(new URL("./save-0.37.1.txt", import.meta.url)).text(), kept = (text: string) => text.split("\n").filter((l) => /^(?:JUTSU|MISSION|ROAD|SEEN)/.test(l));
+    setChat(START, reply(), "go");
+    await front({ type: "nlw:save.import", chatId: "c", text: old }, "u");
+    expect(state().saves).toHaveLength(1);
+    await front({ type: "nlw:save.open", id: state().saves[0].id, use: "resume" }, "u");
+    const text = out.find((x) => x.type === "nlw:save.text").text as string, header = old.slice(old.indexOf("### WORLD"), old.indexOf("***"));
+    setChat(text, `${header}\nThe road goes on.`, "go");
+    await front({ type: "nlw:get", chatId: "c" }, "u");
+    const s = state().view.state, ids = (kind: string) => s.records.filter((r: any) => r.kind === kind).map((r: any) => [r.id, r.state]);
+    expect(ids("contract")).toEqual([["Toads", "Recognised"]]);
+    expect(ids("mission")).toEqual([["#8000004", "ACCEPTED"]]);
+    expect(ids("undertaking")).toEqual([["Q-SORA-01", "ACTIVE"]]);
+    expect(ids("bond")).toEqual([["Kakashi", "trusts them"]]);
+    expect(s.briefs["#8000004"]).toMatchObject({ due: "Day 34", pay: "20,000 ryo" });
+    expect(s.jutsu.find((j: any) => j.name === "Paper Crane Messenger")).toMatchObject({ rank: "D", base: 7, seals: "Ram, Bird", from: "own work" });
+    expect(await note()).toContain("Mist hunters ask in Waves for a masked boy");
+    // Saving again keeps every line.
+    await front({ type: "nlw:save", chatId: "c", label: "after" }, "u");
+    await front({ type: "nlw:save.open", id: state().saves[0].id, use: "copy" }, "u");
+    const again = out.filter((x) => x.type === "nlw:save.text").at(-1).text as string;
+    expect(kept(again)).toEqual(kept(old));
+    for (const words of ["Contracts: Toads — Recognised", "Bounty: Sora Takahashi 5,000,000 ryo"]) expect(again).toContain(words);
+  });
 });
 

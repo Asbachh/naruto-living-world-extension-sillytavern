@@ -1,7 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { asOf, beginsIn, choosePages, meant, sealedIn, tokenToFix } from "../src/shared/pages";
-import type { LoreEntry as Entry, Said } from "../src/st/host";
-import { scanOf } from "../src/st/scan";
+import { asOf, beginsIn, choosePages, meant, sealedIn, tokenToFix, wakes, type Entry, type Said } from "../src/shared/pages";
 import { header, reply, START } from "./fixtures";
 
 const CUT = "(Later arcs are left out of this page. None of that has happened yet.)";
@@ -91,9 +89,8 @@ describe("a page as of an arc", () => {
 /* ---------- the choice ---------- */
 
 let n = 0;
-/** Keys are patterns here, as most of the card's are. */
-const entry = (comment: string, key: string, o: Partial<Entry> = {}): Entry => ({
-  id: `e${++n}`, comment, content: `${comment} page`, disabled: false, constant: false, key: [`/${key}/i`], keysecondary: [], selective: false, selective_logic: 0, case_sensitive: false, whole_words: true,
+const entry = (comment: string, key: string | string[], o: Partial<Entry> = {}): Entry => ({
+  id: `e${++n}`, comment, content: `${comment} page`, disabled: false, constant: false, key: [key].flat(), keysecondary: [], selective: false, selective_logic: 2, use_regex: true, case_sensitive: false,
   use_probability: false, probability: 100, cooldown: 0, delay_until_recursion: false, scan_depth: 4, ...o,
 });
 const talk = (...t: string[]): Said[] => t.map((content, i) => ({ content, is_user: i % 2 === 0 }));
@@ -103,13 +100,13 @@ const TAZUNA = entry("[DOSSIER A] Tazuna", "Tazuna"), ARC = entry("[ARC 1] Land 
 const BOOK = [NARUTO, NPOW, TAZUNA, ARC, PLACE, RULES];
 const ids = (...e: Entry[]) => e.map((x) => x.id);
 /** Somebody with a set of pages for Part I and one for the rest, the way the card keys them. */
-const token = (arc: string) => `/^(?:(?!LW_CURRENT[ \\t]*:[ \\t*_\`]*NS-)[\\s\\S])*LW_CURRENT[ \\t]*:[ \\t*_\`]*NS-ARC-${arc}\\b/i`, EARLY = token("0[1-5]");
-const two = (comment: string, key: string) => [entry(`${comment} — Part I`, key, { selective: true, keysecondary: [EARLY], scan_depth: 3 }), entry(comment, key, { selective: true, selective_logic: 2, keysecondary: [EARLY], scan_depth: 3 })];
-const SETS = [...two("[DOSSIER S] Naruto Uzumaki", "Naruto"), ...two("[TEAM] Cell Nine", "Cell Nine"), ...["01", "02", "07"].map((a) => entry(`[ARC EVOLUTION] Naruto Uzumaki — NS-ARC-${a}`, "Naruto", { selective: true, keysecondary: [token(a)], scan_depth: 3 })), ...["01", "02", "07"].map((a) => entry(`[ARC ${a}]`, token(a).slice(1, -2), { scan_depth: 2 }))];
+const token = (arc: string) => `^(?:(?!LW_CURRENT[ \\t]*:[ \\t*_\`]*NS-)[\\s\\S])*LW_CURRENT[ \\t]*:[ \\t*_\`]*NS-ARC-${arc}\\b`, EARLY = token("0[1-5]");
+const two = (comment: string, key: string) => [entry(`${comment} — Part I`, key, { selective: true, keysecondary: [EARLY], scan_depth: 3 }), entry(comment, key, { selective: true, selective_logic: 1, keysecondary: [EARLY], scan_depth: 3 })];
+const SETS = [...two("[DOSSIER S] Naruto Uzumaki", "Naruto"), ...two("[TEAM] Cell Nine", "Cell Nine"), ...["01", "02", "07"].map((a) => entry(`[ARC EVOLUTION] Naruto Uzumaki — NS-ARC-${a}`, "Naruto", { selective: true, keysecondary: [token(a)], scan_depth: 3 })), ...["01", "02", "07"].map((a) => entry(`[ARC ${a}]`, token(a), { scan_depth: 2 }))];
 /** What the AI ends up with. */
 const sent = (book: Entry[], said: Said[]) => {
-  const c = choosePages(book, said), scan = scanOf(said);
-  return book.filter((e) => (c?.forced.includes(e.id) || scan.wakes(e, e.scan_depth)) && !c?.disabled.includes(e.id)).map((e) => e.comment);
+  const c = choosePages(book, said), texts = said.map((m) => m.content);
+  return book.filter((e) => (c?.forced.includes(e.id) || wakes(e, texts.slice(-e.scan_depth!))) && !c?.disabled.includes(e.id)).map((e) => e.comment);
 };
 
 describe("the choice", () => {
@@ -186,10 +183,19 @@ describe("the choice", () => {
     const shy = [{ delay_until_recursion: true }, { cooldown: 3 }, { use_probability: true, probability: 14 }, { disabled: true }].map((o) => entry("[SIDE] x", "NS-ARC-01", { scan_depth: 2, ...o }));
     expect(choosePages(shy, talk(START, scene("Tazuna", "NS-ARC-1"), "go"))).toBeNull();
   });
-  test("a name in the header's notes keeps their page: SillyTavern hides nothing from trigger words", () => {
+  test("what the host hides from trigger words is hidden here too", () => {
     const iruka = entry("[DOSSIER A] Iruka", "Iruka");
     expect(header()).toContain("Iruka promised ramen");
-    expect(choosePages([iruka], talk(START, "Iruka waves.", "go", scene("Tazuna"), "ok"))).toBeNull();
+    expect(choosePages([iruka], talk(START, "Iruka waves.", "go", scene("Tazuna"), "ok"))!.disabled).toEqual([iruka.id]);
+  });
+  test("trigger words follow the host's rules", () => {
+    const on = (o: Partial<Entry>, text: string) => wakes(entry("x", "sun", { selective: true, keysecondary: ["moon", "star"], ...o }), [text]);
+    expect([0, 1, 2, 3].map((selective_logic) => ["sun", "sun moon", "SUN moon star", "moon star"].map((t) => on({ selective_logic }, t)))).toEqual([
+      [false, false, true, false], [true, false, false, false], [false, true, true, false], [true, true, false, false],
+    ]);
+    expect(on({ selective: false, case_sensitive: true }, "SUN")).toBe(false);
+    expect(on({ selective: false, use_regex: false, key: ["s.n"] }, "sun")).toBe(false);
+    expect(on({ selective: false, key: ["(broken"] }, "anything")).toBe(true); // it can't tell, so it leaves the page alone
   });
   test("what a token meant", () => {
     expect(meant("NS-ARC-1", "", "")).toBe("NS-ARC-01");
